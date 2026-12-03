@@ -75,10 +75,10 @@ github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINE
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rios0rios0/cliforge v0.5.4 h1:xeNasbY6pjPJMEtmeDfG3BIn4eHMgYUKungEsfxofiU=
 github.com/rios0rios0/cliforge v0.5.4/go.mod h1:LYn/zfcU6T3BhNyltv+S9vZbJ896eT91VOc3lfedXX8=
-github.com/rios0rios0/gitforge/v4 v4.9.1 h1:rZfwE/Nrv80oimhkZLIwq65IczlzqELrxdddqUqoZVg=
-github.com/rios0rios0/gitforge/v4 v4.9.1/go.mod h1:UM5t4HC1Y7sbUMHIsX9zRmbl4qMXUXx65vbQffJk1jI=
-github.com/rios0rios0/langforge v1.1.13 h1:krwNUGC+0o3bqy4Pd8SpZw2pvm7knon3lDgk5CGClpo=
-github.com/rios0rios0/langforge v1.1.13/go.mod h1:sjXUFv2pgkx2v+Izn+g7FcxiWd6NG2+s6CWlhA7S1NA=
+github.com/rios0rios0/gitforge/v4 v4.9.2 h1:A6vmoWlszN/ANCP6myjQ9kMUkkaGgw/Q1dduTlZdTjk=
+github.com/rios0rios0/gitforge/v4 v4.9.2/go.mod h1:ajojVAKUdnPbrM1caBCAEp+rsjdr6vVi6cHc5k2qVew=
+github.com/rios0rios0/langforge v1.1.14 h1:ct0F+DhR1tMjzzc461is4cLQgiO391ZSg9G7B5+4AXs=
+github.com/rios0rios0/langforge v1.1.14/go.mod h1:sjXUFv2pgkx2v+Izn+g7FcxiWd6NG2+s6CWlhA7S1NA=
 github.com/rios0rios0/testkit v0.3.9 h1:4p+35IiFw6BwJ+owQH/TRFoRaBlo0w+4Ke1oVFe0qfc=
 github.com/rios0rios0/testkit v0.3.9/go.mod h1:SV1iquejlJKUb0cR9RwxA9ppA0dowBAR5uHcn0ezbjE=
 github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=
@@ -103,8 +103,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
-gitlab.com/gitlab-org/api/client-go/v3 v3.59.0 h1:jAcTg2ojh4jgu47IPw0wFXMNuwNTQScxelSZfCSCWeo=
-gitlab.com/gitlab-org/api/client-go/v3 v3.59.0/go.mod h1:Is/6fM43O2TplZsk87yWgTQmu+KtTlDGNyWyZf+3f2k=
+gitlab.com/gitlab-org/api/client-go/v3 v3.60.0 h1:7XlcxyfDAf2gt8VwVjV9/NH7i330/Zh8RWQ5dk5Uy5Q=
+gitlab.com/gitlab-org/api/client-go/v3 v3.60.0/go.mod h1:Is/6fM43O2TplZsk87yWgTQmu+KtTlDGNyWyZf+3f2k=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=
 go.uber.org/dig v1.19.0/go.mod h1:Us0rSJiThwCv2GteUN0Q7OKvU7n5J4dxZ9JKUXozFdE=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
