@@ -523,6 +523,76 @@ func TestProcessChangelog(t *testing.T) {
 		assert.Less(t, fixedAlphaIdx, fixedZuluIdx,
 			"fixed alpha should appear before fixed zulu (sorted)")
 	})
+
+	t.Run("should leave released sections exactly as they were", func(t *testing.T) {
+		t.Parallel()
+
+		// given released history written before the one-line rule -- out of order,
+		// wrapped, nested and fenced -- all of which a sort or an unwrap would change
+		released := []string{
+			"## [1.0.0] - 2026-01-01",
+			"",
+			"### Added",
+			"",
+			"- added zulu support",
+			"- added alpha support:",
+			"  - GitHub",
+			"  - GitLab",
+			"- added the retry backoff,",
+			"  capped at 30 seconds",
+			"",
+			"  ```yaml",
+			"  retry: 3",
+			"  ```",
+		}
+		lines := append([]string{
+			"# Changelog", "",
+			"## [Unreleased]", "",
+			"### Fixed", "",
+			"- fixed zulu",
+			"- fixed alpha:",
+			"  - in the GitHub provider",
+			"",
+		}, released...)
+
+		// when
+		version, content, err := entities.ProcessChangelog(lines)
+
+		// then only the new release is joined and sorted
+		require.NoError(t, err)
+		assert.Equal(t, "1.0.1", version.String())
+		assert.Contains(t, strings.Join(content, "\n"),
+			"### Fixed\n\n- fixed alpha: in the GitHub provider\n- fixed zulu\n")
+		assert.Equal(t, released, content[len(content)-len(released):])
+	})
+
+	t.Run("should keep the block of links out of the entries of a first release", func(t *testing.T) {
+		t.Parallel()
+
+		// given a changelog that has never been released, so gitforge reads everything
+		// under [Unreleased] as that section, its links included
+		lines := []string{
+			"# Changelog", "",
+			"## [Unreleased]", "",
+			"### Added", "",
+			"- added zulu support",
+			"- added alpha support:",
+			"  - GitHub",
+			"",
+			"[Unreleased]: https://github.com/user/repo/commits/main",
+		}
+
+		// when
+		version, content, err := entities.ProcessChangelog(lines)
+
+		// then the links follow the release, a blank line apart, and none became an entry
+		require.NoError(t, err)
+		assert.Equal(t, entities.InitialReleaseVersion, version.String())
+		assert.Contains(t, strings.Join(content, "\n"),
+			"### Added\n\n- added alpha support: GitHub\n- added zulu support\n\n"+
+				"[Unreleased]: https://github.com/user/repo/commits/main")
+		assert.Equal(t, "[Unreleased]: https://github.com/user/repo/commits/main", content[len(content)-1])
+	})
 }
 
 func TestProcessChangelogAppliesTheRules(t *testing.T) {
@@ -589,6 +659,58 @@ func TestProcessChangelogAppliesTheRules(t *testing.T) {
 			body:     []string{"### Fixed", "", "- fixed the retry backoff", "  and its logging"},
 			contains: []string{"- fixed the retry backoff and its logging"},
 			absent:   []string{"\x00", "backoff\n  and"},
+		},
+		{
+			// gitforge reads every line as an entry: a nested item opening with a verb used
+			// to be published under that verb's section, away from its parent, and the
+			// "added" one turned a patch release into a minor one.
+			name: "should release a nested list inside its parent's entry and version",
+			body: []string{
+				"### Changed", "",
+				"- changed the deploy flow:",
+				"  - removed the manual approval step",
+				"  - added a dry run on every pull request",
+			},
+			version: "1.2.1",
+			contains: []string{
+				"### Changed\n\n- changed the deploy flow: removed the manual approval step; " +
+					"added a dry run on every pull request",
+			},
+			absent: []string{"### Removed", "\n "},
+		},
+		{
+			// The paragraph used to lose its blank line to the [Unreleased] normaliser, and
+			// the unwrap after the release then joined it onto the last sub-list item.
+			name: "should keep a paragraph under a nested list with its own entry",
+			body: []string{
+				"### Added", "",
+				"- added the deploy pipeline:",
+				"  - a dry run on every approved pull request;",
+				"  - a deploy on every merge.",
+				"",
+				"  Every job runs on a hosted agent.",
+				"- added the smoke test",
+			},
+			contains: []string{
+				"- added the deploy pipeline: a dry run on every approved pull request; " +
+					"a deploy on every merge. Every job runs on a hosted agent.\n" +
+					"- added the smoke test",
+			},
+			absent: []string{"\n "},
+		},
+		{
+			// Bare fences are identical lines, and gitforge keeps only the first of each,
+			// which used to leave one block unclosed and swallow the rest of the section.
+			name: "should keep both code blocks when two entries carry identical fences",
+			body: []string{
+				"### Added", "",
+				"- added the `deploy` target:", "  ```", "  make deploy", "  ```",
+				"- added the `check` target:", "  ```", "  make check", "  ```",
+			},
+			contains: []string{
+				"- added the `check` target: `make check`\n- added the `deploy` target: `make deploy`",
+			},
+			absent: []string{"```"},
 		},
 	}
 
@@ -718,6 +840,27 @@ func TestIsChangelogUnreleasedEmpty(t *testing.T) {
 			"### Added",
 			"",
 			"- added initial release",
+		}
+
+		// when
+		empty, err := entities.IsChangelogUnreleasedEmpty(lines)
+
+		// then
+		require.NoError(t, err)
+		assert.True(t, empty)
+	})
+
+	t.Run("should return true when only a block of links follows the empty section", func(t *testing.T) {
+		t.Parallel()
+
+		// given a changelog never released, so no version header sets the links apart from
+		// [Unreleased]; a check that counted them as entries would release an empty version
+		lines := []string{
+			"# Changelog",
+			"",
+			"## [Unreleased]",
+			"",
+			"[Unreleased]: https://github.com/user/repo/commits/main",
 		}
 
 		// when

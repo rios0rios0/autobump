@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed an entry in `[Unreleased]` with a wrapped line, a nested list, a paragraph or a code block under it being released across several lines, which `gitforge` reads as separate entries: a nested item opening with a verb was published under the section of that verb and raised the version, and identical code fences collapsed into one. Everything under a bullet, including a paragraph or code block left unindented below it, now joins the line of the bullet before the changelog rules run, in every versioning mode'
+time: '2026-12-04T17:56:27.630317494Z'

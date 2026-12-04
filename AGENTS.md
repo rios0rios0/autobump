@@ -238,10 +238,11 @@ a skipped repository is left untouched. Every mode goes through `ProcessRepo`.
   (`ErrRefreshManagerMissing`) instead of skipping.
 - **Changelog reads** all go through `readChangelogLines` (`service.go`), which splices chlog
   fragments and then runs `entities.NormalizeUnreleasedSection` (`changelog_normalize.go`:
-  heading repair, breaking-marker canonicalisation, deduplication, verb reclassification,
-  ordering; `[Unreleased]` only, idempotent). Put new changelog rules there so chlog fragments
-  and fork mode get them. Rules move *entries* (a bullet plus its continuation lines), not
-  lines. Heading repair matters: the renderer buckets by the exact string `### Added`.
+  one line per entry, heading repair, breaking-marker canonicalisation, deduplication, verb
+  reclassification, ordering; `[Unreleased]` only, idempotent). Put new changelog rules there
+  so chlog fragments and fork mode get them. Rules move *entries*, and every entry is folded
+  onto its bullet's line before they run, so they judge the line a release publishes. Heading
+  repair matters: the renderer buckets by the exact string `### Added`.
 - **chlog** (`chlog.go`, opt-out via `entities.ChlogEnabled` / `detect_chlog`): fragments in
   `.changes/unreleased/` render as Keep a Changelog entries merged with `[Unreleased]`, and
   AutoBump's own SemVer rules pick the bump. `consumeChlogFragments` deletes consumed
@@ -250,12 +251,26 @@ a skipped repository is left untouched. Every mode goes through `ProcessRepo`.
   `ChlogFragment.Breaking` goes through `entities.NormalizeBreakingChangeMarker`, never a
   prepend. A pending `.changes/v*.md` aborts with `ErrChlogPendingVersionFiles`. chlog's
   format is re-implemented, not imported (command-only module).
-- **Entries are single lines.** `entities.UnwrapChangelogEntries` joins wrapped entries over
-  the *whole document*, at the `readChangelogLines` boundary and again right before
-  `SortChangelogEntries` in `ProcessChangelog`/`ProcessNewChangelog`, because a continuation
-  line breaks the sort's contiguity. Only wrapped prose joins: a nested list item is its own
-  entry, a fenced code block is verbatim, and `#` closes an entry only at column 0.
-  **Never hand-wrap a `CHANGELOG.md` entry or a chlog fragment body**; write each as one line.
+- **Entries are single lines; history is never rewritten.** `NormalizeUnreleasedSection`
+  joins everything under a bullet in `[Unreleased]` onto the bullet's line before any other
+  rule: `UnwrapChangelogEntries` what CommonMark keeps in the entry (a wrapped line, a nested
+  list item with its `-` dropped and an ordered one's number kept, an indented paragraph, a
+  fenced code block as inline code), and `foldContinuation` what a writer left at column 0
+  under it. Items and code join after `; `, a paragraph after `. `, unless the text already
+  ends in punctuation. One read is enough, since fork mode releases the first. Structure
+  cannot survive a release: gitforge counts, deduplicates and reclassifies every
+  `[Unreleased]` line on its own, and the sort needs contiguous `- ` runs. A released section
+  comes back exactly as it was, wrapped or nested entries included, provided versions are
+  listed newest first (gitforge's `Process` ends `[Unreleased]` at the highest version's
+  header and folds any section above it into the release): `UnreleasedBounds` ends
+  `[Unreleased]` at the first version header no entry's code block holds (chlog splices by the
+  same bounds), and `releaseChangelog` sorts only the section the release wrote
+  (`sortReleaseEntries`). A version header or section heading closes an entry at any
+  indentation, any other `#` only at column 0. The block of links that ends the file belongs
+  to no section (`ChangelogFooterStart`, after a blank line): `releaseChangelog` holds it back
+  from gitforge, whose first release (`ProcessNew`) would publish each link as an entry.
+  **Never hand-wrap a `CHANGELOG.md` entry or a chlog fragment body, nor nest a list or a
+  code block under one**; write each as one line.
 - **Go module major versions** (`go_module_path.go`): for repositories with a `vX.Y.Z` tag
   (`publishesGoModuleVersions`), `prepareGoModulePathChange` runs first in
   `updateChangelogAndVersionFiles` and moves the module path, imports and references to the

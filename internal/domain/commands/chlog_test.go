@@ -717,6 +717,29 @@ func TestMergeChlogIntoUnreleased(t *testing.T) {
 		assert.Contains(t, joined, "- added OAuth2 login")
 	})
 
+	t.Run("should splice the fragments above the block of links when nothing is released yet", func(t *testing.T) {
+		t.Parallel()
+
+		// given no version header sets the links apart from [Unreleased]
+		lines := []string{
+			"# Changelog", "",
+			"## [Unreleased]", "",
+			"[Unreleased]: https://github.com/user/repo/commits/main",
+		}
+		fragmentLines := []string{"### Added", "", "- added OAuth2 login"}
+
+		// when
+		merged := commands.MergeChlogIntoUnreleased(lines, fragmentLines)
+
+		// then
+		assert.Equal(t, []string{
+			"# Changelog", "",
+			"## [Unreleased]", "",
+			"### Added", "", "- added OAuth2 login", "",
+			"[Unreleased]: https://github.com/user/repo/commits/main",
+		}, merged)
+	})
+
 	t.Run("should create the unreleased section when the changelog has none", func(t *testing.T) {
 		t.Parallel()
 
