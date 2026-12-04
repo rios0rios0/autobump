@@ -277,6 +277,17 @@ func (r RestrictedConfig) applyToProject(projectConfig *ProjectConfig, refreshVe
 		projectConfig.skip = true
 		projectConfig.skipReason = strings.Join(strings.Fields(r.Reason), " ")
 	}
+	// Recorded apart from the merged languages for the fork modes, which rewrite only what
+	// the repository itself declared. See ProjectConfig.declaredVersionFiles.
+	for language, override := range r.LanguagesConfig {
+		if len(override.VersionFiles) == 0 {
+			continue
+		}
+		if projectConfig.declaredVersionFiles == nil {
+			projectConfig.declaredVersionFiles = make(map[string][]VersionFile, len(r.LanguagesConfig))
+		}
+		projectConfig.declaredVersionFiles[language] = slices.Clone(override.VersionFiles)
+	}
 }
 
 // RestrictedConfig is what a configuration layer that is not the operator's own may say.

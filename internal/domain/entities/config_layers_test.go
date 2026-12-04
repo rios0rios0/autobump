@@ -699,3 +699,54 @@ func TestApplyProjectLayerSkip(t *testing.T) {
 		assert.Empty(t, reason)
 	})
 }
+
+func TestApplyProjectLayerDeclaredVersionFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("should record the version files the repository's own file declares", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		projectConfig := &entities.ProjectConfig{} //nolint:exhaustruct // the layer fills it
+		layer := restrictedLayer(
+			"languages:\n  typescript:\n    version_files:\n" +
+				"      - path: 'package.json'\n        patterns: ['(\"forkVersion\":\\s*\")[^\"]+(\")']\n",
+		)
+
+		// when
+		_, err := entities.ApplyProjectLayer(
+			&entities.GlobalConfig{}, projectConfig, layer, //nolint:exhaustruct // ditto
+		)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, []entities.VersionFile{{
+			Path:     "package.json",
+			Patterns: []string{`("forkVersion":\s*")[^"]+(")`},
+		}}, projectConfig.DeclaredVersionFiles("typescript"))
+		assert.Nil(t, projectConfig.DeclaredVersionFiles("go"))
+	})
+
+	t.Run("should record nothing when the repository's own file declares no version files", func(t *testing.T) {
+		t.Parallel()
+
+		// given -- the built-in defaults already carry a typescript version file
+		base := &entities.GlobalConfig{ //nolint:exhaustruct // only the languages matter
+			LanguagesConfig: map[string]entities.LanguageConfig{
+				"typescript": { //nolint:exhaustruct // only the version files matter
+					VersionFiles: []entities.VersionFile{{Path: "package.json", Patterns: []string{"x"}}},
+				},
+			},
+		}
+		projectConfig := &entities.ProjectConfig{} //nolint:exhaustruct // the layer fills it
+		layer := restrictedLayer("versioning: 'fork-dot'\nlanguages:\n  typescript:\n    refresh: false\n")
+
+		// when
+		config, err := entities.ApplyProjectLayer(base, projectConfig, layer)
+
+		// then
+		require.NoError(t, err)
+		assert.Nil(t, projectConfig.DeclaredVersionFiles("typescript"))
+		assert.Len(t, config.LanguagesConfig["typescript"].VersionFiles, 1)
+	})
+}

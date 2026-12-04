@@ -698,14 +698,14 @@ func updateChangelogAndVersionFiles(ctx *RepoContext, changelogPath string) erro
 	ctx.ProjectConfig.NewVersion = version
 	mode := entities.ResolveVersioning(ctx.GlobalConfig, ctx.ProjectConfig)
 
-	// Refresh commands regenerate what the version files derive; fork mode rewrites no
-	// version file, so there is nothing derived for them to catch up with.
+	// Refresh commands regenerate what the version files derive; fork mode rewrites only
+	// the fork's own version fields, which nothing derives from, so they stay off there.
 	var refreshedFiles []string
 	if IsForkVersioning(mode) {
-		logger.Infof(
-			"Fork versioning mode %q is active; skipping language-specific version file updates for %s",
-			mode, ctx.ProjectConfig.NewVersion,
-		)
+		err = updateForkVersionFiles(ctx.GlobalConfig, ctx.ProjectConfig, mode)
+		if err != nil {
+			return err
+		}
 	} else {
 		logger.Infof("Updating version to %s", ctx.ProjectConfig.NewVersion)
 		err = updateVersion(ctx.GlobalConfig, ctx.ProjectConfig)
@@ -737,6 +737,39 @@ func updateChangelogAndVersionFiles(ctx *RepoContext, changelogPath string) erro
 	}
 
 	return addFilesToWorktree(ctx, changelogPath, refreshedFiles, consumed)
+}
+
+// updateForkVersionFiles rewrites, in a fork versioning mode, only the version files the
+// repository's own .autobump.yaml declared for its language, writing the full fork version
+// into them. The built-in, published and operator version files stay untouched: their
+// patterns target the field that holds the upstream "X.Y.Z" (package.json's "version",
+// for one), which must not become "X.Y.Z.N". A fork that declares nothing gets no version
+// file rewritten, as before.
+func updateForkVersionFiles(
+	globalConfig *entities.GlobalConfig, projectConfig *entities.ProjectConfig, mode string,
+) error {
+	declared := projectConfig.DeclaredVersionFiles(projectConfig.Language)
+	if len(declared) == 0 {
+		logger.Infof(
+			"Fork versioning mode %q is active and the repository declares no version files; "+
+				"skipping language-specific version file updates for %s",
+			mode, projectConfig.NewVersion,
+		)
+		return nil
+	}
+
+	logger.Infof(
+		"Fork versioning mode %q is active; updating only the version files the repository "+
+			"declares to %s", mode, projectConfig.NewVersion,
+	)
+
+	// The same lookup and rewrite as semver mode, over the declared files alone.
+	forkConfig := *globalConfig
+	forkConfig.LanguagesConfig = map[string]entities.LanguageConfig{
+		projectConfig.Language: {VersionFiles: declared}, //nolint:exhaustruct // only the version files apply
+	}
+
+	return updateVersion(&forkConfig, projectConfig)
 }
 
 // stageRewrittenFiles stages the files the module path rewrite changed. They are staged
