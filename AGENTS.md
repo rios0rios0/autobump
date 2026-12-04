@@ -209,7 +209,7 @@ fallback. `collectSSHAuthMethods` builds its methods from gitforge's `NewSSHAgen
 `KnownHostsCallback`, because the transport reads the host key types it pins from the same
 files. Change that behaviour in gitforge, not here.
 
-Versioning modes: `semver` (default), `fork-dot`, `fork-dash`. Fork modes increment only the trailing fork digit (e.g. `3.3.0.16` → `3.3.0.17`) and skip language-specific version-file rewrites and the refresh. See `internal/domain/commands/fork_version.go`.
+Versioning modes: `semver` (default), `fork-dot`, `fork-dash`. Fork modes increment only the trailing fork digit (e.g. `3.3.0.16` → `3.3.0.17`) and skip the refresh and every version file except the `version_files` the repository's own `.autobump.yaml` declares, which get the full fork version (`ProjectConfig.DeclaredVersionFiles`, `updateForkVersionFiles`). See `internal/domain/commands/fork_version.go`.
 
 A repository's own `.autobump.yaml` may set `refresh`, `changelog_path`, `versioning`,
 `detect_chlog`, `cleanup_stale_branches`, `exclude_forks`, `exclude_archived`, `languages`,

@@ -129,6 +129,24 @@ type ProjectConfig struct {
 	// able to take a repository out of a release is the repository itself.
 	skipReason string
 	skip       bool
+
+	// declaredVersionFiles holds, per language, the version files the repository's own
+	// .autobump.yaml declared. The merged LanguagesConfig cannot answer whose entry a
+	// version file is -- a declaration replaces a default with the same path -- and fork
+	// modes need exactly that answer: they rewrite the files the repository asked for and
+	// none of the defaults, whose patterns target the upstream "X.Y.Z". Unexported for the
+	// reason skip is: applyToProject is its only writer, and it only ever folds the
+	// repository's own file.
+	declaredVersionFiles map[string][]VersionFile
+}
+
+// DeclaredVersionFiles returns the version files the repository's own .autobump.yaml
+// declared for the language, or nil when it declared none.
+func (p *ProjectConfig) DeclaredVersionFiles(language string) []VersionFile {
+	if p == nil {
+		return nil
+	}
+	return p.declaredVersionFiles[language]
 }
 
 // IsSkipped reports whether the repository's own .autobump.yaml asked AutoBump to leave it

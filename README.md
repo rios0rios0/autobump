@@ -485,7 +485,7 @@ The keys a per-project file may set:
 | `detect_chlog` | `false` to ignore [chlog](#fragment-based-changelogs-chlog) fragments (on by default) |
 | `cleanup_stale_branches` | Only `false`, to keep this project's bump branches. An enable here would arrive after `--skip-cleanup` had been applied and would override it |
 | `exclude_forks`, `exclude_archived` | Accepted, but they filter what *discovery selects*; by the time this file is read the repository has already been selected and cloned, so they do nothing here |
-| `languages` | Per-language `extensions`, `special_patterns`, `version_files`, and `refresh` under the same rule |
+| `languages` | Per-language `extensions`, `special_patterns`, `version_files`, and `refresh` under the same rule. In a fork mode, the `version_files` declared here are the only ones rewritten — see [Versioning Modes](#versioning-modes) |
 | `skip` | `true` to take this repository out of every release — see [Skipping a repository](#skipping-a-repository). Honoured from this file and from no other layer |
 | `reason` | Free text logged beside a `skip`, so whoever reads the run knows why the repository was left alone |
 
@@ -630,7 +630,7 @@ Notes worth knowing before you turn it on:
   module's own version, Python's version file is `{project_name}/__init__.py` while poetry
   and pdm exclude the root project, and `pom.xml`/`build.gradle`/`Chart.yaml`/`*.csproj`
   have no lockfile carrying it. `refresh: true` elsewhere warns and does nothing.
-- **Fork versioning skips it**, because it rewrites no version file in the first place.
+- **Fork versioning skips it**: the only version files a fork mode rewrites are the fork's own version fields, which no lockfile records.
 - Each command is given 10 minutes before it is killed, so a resolution hanging on an
   unreachable registry cannot stall every repository queued behind it. It runs in its own
   process group and the whole group is killed, so a shell's children go with it; on top of
@@ -762,7 +762,9 @@ In fork modes, AutoBump:
 
 - Reads the current version from the **last non-`Unreleased` header** in the changelog
 - Increments **only the trailing fork digit** (`N`); the upstream `X.Y.Z` is preserved
-- **Skips** language-specific version-file rewrites (forks typically maintain those manually or via separate pipelines)
+- **Skips** the built-in, published and operator version-file rewrites: their patterns target the field that holds the upstream `X.Y.Z` (`"version"` in `package.json`, for one), which must stay as it is
+- Rewrites only the `version_files` the repository's **own** `.autobump.yaml` declares, writing the full fork version (`3.3.0.17`, `1.21.0-10`) into them; a fork that declares none gets no version file rewritten
+- Skips the [refresh](#refresh)
 - Still moves `[Unreleased]` content into a freshly dated `## [<next>] - YYYY-MM-DD` section
 
 Example fork repository:
@@ -786,6 +788,26 @@ Or, equivalently, place a `.autobump.yaml` in each fork's root:
 changelog_path: 'CHANGELOG_PROPRIETARY.md'
 versioning: 'fork-dot'
 ```
+
+A fork whose release pipeline checks a version field of its own declares it there. This one
+carries its four-part version in a `forkVersion` field of the root `package.json`, beside the
+upstream `version`; AutoBump writes `3.3.0.17` into `forkVersion` and leaves `version` alone.
+The replacement keeps the pattern's first and second capture groups and writes the version
+between them:
+
+```yaml
+# .autobump.yaml inside the opensearch-dashboards fork
+changelog_path: 'CHANGELOG_PROPRIETARY.md'
+versioning: 'fork-dot'
+languages:
+  typescript:
+    version_files:
+      - path: 'package.json'
+        patterns: ['("forkVersion":\s*")[^"]+(")']
+```
+
+The declaration must sit in the repository's own file: a `version_files` entry in your
+`~/.autobump.yaml` or in the defaults is not applied in a fork mode.
 
 ## Go Module Major Versions
 

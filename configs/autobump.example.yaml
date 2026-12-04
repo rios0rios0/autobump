@@ -137,6 +137,14 @@ projects:
   #- path: '/home/user/forks/oui'
   #  changelog_path: 'CHANGELOG_PROPRIETARY.md'
   #  versioning: 'fork-dash'
+  # In a fork mode no version file from this file is rewritten. A fork whose pipeline
+  # checks a version field declares it in its own .autobump.yaml, which gets the full
+  # fork version written into it, for example:
+  #   languages:
+  #     typescript:
+  #       version_files:
+  #         - path: 'package.json'
+  #           patterns: ['("forkVersion":\s*")[^"]+(")']
 
   # (optional) ignore the chlog fragments of a single project, overriding the
   # global 'detect_chlog' setting for it

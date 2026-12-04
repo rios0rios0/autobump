@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the fork modes rewriting the `version_files` the repository''s own `.autobump.yaml` declares, with the full fork version (`3.3.0.17`, `1.21.0-10`), so a fork whose release pipeline checks a version field of its own, such as a `forkVersion` field in `package.json`, gets it bumped; the built-in, published and operator version files are still skipped in fork modes, so a fork that declares none behaves as before'
+time: '2026-12-04T19:30:56.403240104Z'
