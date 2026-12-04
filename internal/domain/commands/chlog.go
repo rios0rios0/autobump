@@ -60,7 +60,8 @@ const (
 const chlogFallbackSection = entities.SectionChanged
 
 // chlogContinuationIndent prefixes every line of a multi-line fragment body after the
-// first, so a wrapped sentence stays one changelog entry and a nested list stays nested.
+// first, so the whole body stays one changelog entry, which NormalizeUnreleasedSection then
+// joins onto a single line when readChangelogLines reads the spliced fragments.
 const chlogContinuationIndent = "  "
 
 // chlogLinesPerFragment is a capacity hint: a heading plus a bullet per fragment.
@@ -509,8 +510,9 @@ func chlogSectionForKind(kind string, config *ChlogConfig) string {
 	return chlogFallbackSection
 }
 
-// renderChlogBody renders one fragment as a bullet. Lines after the first are indented so
-// a wrapped sentence stays a single entry and a nested list stays nested.
+// renderChlogBody renders one fragment as a bullet. Lines after the first are indented
+// under it, so a wrapped sentence, a nested list or a code block in the body belongs to
+// that entry when NormalizeUnreleasedSection joins it onto the bullet's line.
 //
 // The opening line carries the breaking-change marker when the fragment declares one. It
 // is written by NormalizeBreakingChangeMarker rather than prepended, because a writer who
@@ -582,31 +584,25 @@ func MergeChlogIntoUnreleased(lines, fragmentLines []string) []string {
 	return merged
 }
 
-// findUnreleasedBounds locates the [Unreleased] header and the header that follows it.
-// When there is no [Unreleased] header, the first index is -1 and the second points at
-// the first version header (or the end of the file), which is where one should go.
+// findUnreleasedBounds locates the [Unreleased] header and the line that ends the section,
+// as entities.UnreleasedBounds finds them, so fragments land where the normaliser reads the
+// section to end. When there is no [Unreleased] header, the first index is -1 and the second
+// points at the first version header, or at the block of links that ends the file, or at
+// the end of the file: where one should go.
 func findUnreleasedBounds(lines []string) (int, int) {
-	unreleasedHeaderIdx := -1
-	firstVersionIdx := len(lines)
-
-	for i, line := range lines {
-		header, isHeader := entities.MatchChangelogVersionHeader(line)
-		if !isHeader {
-			continue
-		}
-		if header == entities.UnreleasedHeaderName {
-			unreleasedHeaderIdx = i
-			continue
-		}
-		if firstVersionIdx == len(lines) {
-			firstVersionIdx = i
-		}
-		if unreleasedHeaderIdx != -1 {
-			return unreleasedHeaderIdx, i
-		}
+	if headerIdx, endIdx := entities.UnreleasedBounds(lines); headerIdx != -1 {
+		return headerIdx, endIdx
 	}
 
-	return unreleasedHeaderIdx, firstVersionIdx
+	firstVersionIdx := slices.IndexFunc(lines, func(line string) bool {
+		_, isHeader := entities.MatchChangelogVersionHeader(line)
+		return isHeader
+	})
+	if firstVersionIdx == -1 {
+		return -1, entities.ChangelogFooterStart(lines)
+	}
+
+	return -1, firstVersionIdx
 }
 
 // insertUnreleasedSection builds an [Unreleased] section for a changelog that has none,

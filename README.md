@@ -725,11 +725,26 @@ fragments, and in every versioning mode:
 | **Reclassification**     | An entry is filed under the section its leading verb names, so `- removed the old flag` under `### Changed` moves to `### Removed`  |
 | **Ordering**             | Sections come out in a fixed order and entries are sorted alphabetically inside each one                                            |
 
-A multi-line entry moves as a unit: its continuation lines travel with the bullet they
-explain rather than being judged, sorted, or reclassified on their own.
+Every entry is one line. Before any rule runs, everything written under a bullet joins the
+bullet's own line: a wrapped line, a nested list item (without its `-`; an ordered item keeps
+its number), a paragraph, and a fenced code block, as inline code. A list item or code block
+joins after `; ` and a paragraph after `. `, unless the text before it already ends in
+punctuation, so
 
-The rules only ever touch `[Unreleased]`. Released sections are history and are left
-exactly as they are.
+```markdown
+- added multi-provider support:
+  - GitHub
+  - GitLab
+```
+
+is released as `- added multi-provider support: GitHub; GitLab`. A paragraph or a code block
+left unindented under an entry belongs to that entry too; the next bullet or heading ends it.
+
+The rules only ever touch `[Unreleased]`. Released sections are history: a release leaves
+them exactly as they were written, wrapped or nested entries included, and leaves the block
+of reference links that ends the file where it is, on a first release too. Keep versions
+listed newest first: `gitforge` ends `[Unreleased]` at the header of the highest version, so
+a section listed above that header is folded into the new release.
 
 ## Versioning Modes
 
