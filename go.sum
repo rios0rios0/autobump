@@ -75,8 +75,8 @@ github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINE
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rios0rios0/cliforge v0.5.4 h1:xeNasbY6pjPJMEtmeDfG3BIn4eHMgYUKungEsfxofiU=
 github.com/rios0rios0/cliforge v0.5.4/go.mod h1:LYn/zfcU6T3BhNyltv+S9vZbJ896eT91VOc3lfedXX8=
-github.com/rios0rios0/gitforge/v4 v4.9.2 h1:A6vmoWlszN/ANCP6myjQ9kMUkkaGgw/Q1dduTlZdTjk=
-github.com/rios0rios0/gitforge/v4 v4.9.2/go.mod h1:ajojVAKUdnPbrM1caBCAEp+rsjdr6vVi6cHc5k2qVew=
+github.com/rios0rios0/gitforge/v4 v4.9.3 h1:0t1IhDJANyPcVjnixlVmSfw73obRwA+t4Awd2lqzYAI=
+github.com/rios0rios0/gitforge/v4 v4.9.3/go.mod h1:c3uIeoFtT/WtD0r+dWhGuD5rYlba0RggAGZVXc2qSqI=
 github.com/rios0rios0/langforge v1.1.14 h1:ct0F+DhR1tMjzzc461is4cLQgiO391ZSg9G7B5+4AXs=
 github.com/rios0rios0/langforge v1.1.14/go.mod h1:sjXUFv2pgkx2v+Izn+g7FcxiWd6NG2+s6CWlhA7S1NA=
 github.com/rios0rios0/testkit v0.3.9 h1:4p+35IiFw6BwJ+owQH/TRFoRaBlo0w+4Ke1oVFe0qfc=
