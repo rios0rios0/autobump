@@ -22,6 +22,26 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-07
+
+### Added
+
+- added the fork modes rewriting the `version_files` the repository's own `.autobump.yaml` declares, with the full fork version (`3.3.0.17`, `1.21.0-10`), so a fork whose release pipeline checks a version field of its own, such as a `forkVersion` field in `package.json`, gets it bumped; the built-in, published and operator version files are still skipped in fork modes, so a fork that declares none behaves as before
+
+### Changed
+
+- changed a release to leave the released sections of `CHANGELOG.md` exactly as they were written: AutoBump no longer sorts them or joins their wrapped and nested entries, and sorts only the section it has just released
+- changed the Go module `golang.org/x/crypto` from `v0.59.0` to `v0.60.0`
+- changed the Go modules `github.com/go-git/go-git/v5` from `v5.19.3` to `v5.19.4` and `github.com/pjbgf/sha1cd` from `v0.7.0` to `v0.8.0`
+- changed the Go modules `github.com/rios0rios0/gitforge/v4` from `v4.9.1` to `v4.9.2`, `github.com/rios0rios0/langforge` from `v1.1.13` to `v1.1.14` and `gitlab.com/gitlab-org/api/client-go/v3` from `v3.59.0` to `v3.62.0`
+- corrected `.github/copilot-instructions.md`, which listed a nonexistent `injectRunController` helper and said there was no `local` subcommand, though `main.go` still registers it as a hidden alias
+- updated the shared ignore rules of `rios0rios0/pipelines` in `.gitignore`
+
+### Fixed
+
+- fixed a first release joining the block of reference links that ends `CHANGELOG.md` onto the last entry of the new version; the links now stay at the end of the file, and chlog fragments are spliced in above them
+- fixed an entry in `[Unreleased]` with a wrapped line, a nested list, a paragraph or a code block under it being released across several lines, which `gitforge` reads as separate entries: a nested item opening with a verb was published under the section of that verb and raised the version, and identical code fences collapsed into one. Everything under a bullet, including a paragraph or code block left unindented below it, now joins the line of the bullet before the changelog rules run, in every versioning mode
+
 ## [3.5.2] - 2026-12-02
 
 ### Changed

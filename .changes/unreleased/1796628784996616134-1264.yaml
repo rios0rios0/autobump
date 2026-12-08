@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'corrected `.github/copilot-instructions.md`, which listed a nonexistent `injectRunController` helper and said there was no `local` subcommand, though `main.go` still registers it as a hidden alias'
-time: '2026-12-07T07:33:04.996544023Z'

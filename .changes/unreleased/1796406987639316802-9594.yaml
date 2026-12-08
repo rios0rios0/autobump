@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed a first release joining the block of reference links that ends `CHANGELOG.md` onto the last entry of the new version; the links now stay at the end of the file, and chlog fragments are spliced in above them'
-time: '2026-12-04T17:56:27.639188315Z'
