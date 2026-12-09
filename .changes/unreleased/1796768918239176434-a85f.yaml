@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed the Go module `github.com/rios0rios0/gitforge/v4` from `v4.9.2` to `v4.9.3`, which keeps entries under `### Security` when release changelogs are reclassified by their leading verb'
-time: '2026-12-08T22:28:38.239118433Z'

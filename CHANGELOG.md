@@ -22,6 +22,12 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.6.1] - 2026-12-09
+
+### Changed
+
+- changed the Go module `github.com/rios0rios0/gitforge/v4` from `v4.9.2` to `v4.9.3`, which keeps entries under `### Security` when release changelogs are reclassified by their leading verb
+
 ## [3.6.0] - 2026-12-07
 
 ### Added
