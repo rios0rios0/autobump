@@ -75,8 +75,8 @@ github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINE
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rios0rios0/cliforge v0.5.4 h1:xeNasbY6pjPJMEtmeDfG3BIn4eHMgYUKungEsfxofiU=
 github.com/rios0rios0/cliforge v0.5.4/go.mod h1:LYn/zfcU6T3BhNyltv+S9vZbJ896eT91VOc3lfedXX8=
-github.com/rios0rios0/gitforge/v4 v4.9.2 h1:A6vmoWlszN/ANCP6myjQ9kMUkkaGgw/Q1dduTlZdTjk=
-github.com/rios0rios0/gitforge/v4 v4.9.2/go.mod h1:ajojVAKUdnPbrM1caBCAEp+rsjdr6vVi6cHc5k2qVew=
+github.com/rios0rios0/gitforge/v4 v4.9.3 h1:0t1IhDJANyPcVjnixlVmSfw73obRwA+t4Awd2lqzYAI=
+github.com/rios0rios0/gitforge/v4 v4.9.3/go.mod h1:c3uIeoFtT/WtD0r+dWhGuD5rYlba0RggAGZVXc2qSqI=
 github.com/rios0rios0/langforge v1.1.14 h1:ct0F+DhR1tMjzzc461is4cLQgiO391ZSg9G7B5+4AXs=
 github.com/rios0rios0/langforge v1.1.14/go.mod h1:sjXUFv2pgkx2v+Izn+g7FcxiWd6NG2+s6CWlhA7S1NA=
 github.com/rios0rios0/testkit v0.3.9 h1:4p+35IiFw6BwJ+owQH/TRFoRaBlo0w+4Ke1oVFe0qfc=
@@ -103,8 +103,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
-gitlab.com/gitlab-org/api/client-go/v3 v3.62.0 h1:Cv6/65ZDRBJXiNGRT2Wdqz9Y7DN7lGHNdeSgWlGY14w=
-gitlab.com/gitlab-org/api/client-go/v3 v3.62.0/go.mod h1:Is/6fM43O2TplZsk87yWgTQmu+KtTlDGNyWyZf+3f2k=
+gitlab.com/gitlab-org/api/client-go/v3 v3.63.0 h1:XlAQ+w1/JCeMT8Qs6/DChh+YYCaAi+oGCsTUi7sZQD0=
+gitlab.com/gitlab-org/api/client-go/v3 v3.63.0/go.mod h1:JRH0Gln7L+cJ1yXdSTRKBKgdFUskvCog3Q5EpJBvh78=
 go.uber.org/dig v1.19.0 h1:BACLhebsYdpQ7IROQ1AGPjrXcP5dF80U3gKoFzbaq/4=
 go.uber.org/dig v1.19.0/go.mod h1:Us0rSJiThwCv2GteUN0Q7OKvU7n5J4dxZ9JKUXozFdE=
 go.yaml.in/yaml/v3 v3.0.4/go.mod h1:DhzuOOF2ATzADvBadXxruRBLzYTpT36CKvDb3+aBEFg=
@@ -118,8 +118,8 @@ golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f/go.mod h1:J1xhfL/vlindoeF/aI
 golang.org/x/mod v0.43.0 h1:MFuq5J6s35W9D3IjkwyWc9vHh0nENOrt5K8Iof4ofmg=
 golang.org/x/mod v0.43.0/go.mod h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=
 golang.org/x/net v0.0.0-20211112202133-69e39bad7dc2/go.mod h1:9nx3DQGgdP8bBQD5qxJ1jj9UTztislL4KSBs9R2vV5Y=
-golang.org/x/net v0.63.0 h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
-golang.org/x/net v0.63.0/go.mod h1:15JLg3IX1bLjHK264EZQEbIpTiR/KVLuo9CTRWd0pig=
+golang.org/x/net v0.64.0 h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=
+golang.org/x/net v0.64.0/go.mod h1:gOcQcV4PHo2QhD63hJ2d6hB5KrznRWNqYXmFsfIVSWc=
 golang.org/x/oauth2 v0.38.0 h1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=
 golang.org/x/oauth2 v0.38.0/go.mod h1:IxwZNxUULJmpBFf9K/9NTMSIfZZuvuTy1gGxhigP/58=
 golang.org/x/sys v0.0.0-20191026070338-33540a1f6037/go.mod h1:h1NjWce9XRLGQEsW7wpKNCjG9DtNlClVuFLEZdDNbEs=
