@@ -7,14 +7,14 @@ require (
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/rios0rios0/cliforge v0.5.5
-	github.com/rios0rios0/gitforge/v4 v4.9.3
+	github.com/rios0rios0/gitforge/v4 v4.9.4
 	github.com/rios0rios0/langforge v1.1.15
 	github.com/rios0rios0/testkit v0.3.10
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/dig v1.19.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/mod v0.44.0
 	gopkg.in/yaml.v3 v3.0.1
 )
