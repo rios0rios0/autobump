@@ -22,6 +22,15 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.6.2] - 2026-12-15
+
+### Changed
+
+- changed the Go modules `github.com/rios0rios0/cliforge` from `v0.5.4` to `v0.5.5`, `github.com/rios0rios0/langforge` from `v1.1.14` to `v1.1.15`, `github.com/rios0rios0/testkit` from `v0.3.9` to `v0.3.10`, `gitlab.com/gitlab-org/api/client-go/v3` from `v3.62.0` to `v3.68.0` and `golang.org/x/crypto` from `v0.60.0` to `v0.61.0`
+- changed the Go modules `github.com/rios0rios0/gitforge/v4` from `v4.9.3` to `v4.9.4` and `golang.org/x/crypto` from `v0.61.0` to `v0.62.0`: gitforge `v4.9.4` lists a user's private repositories to the token of another account they are shared with, such as `rios0rios0-bot`, and leaves out the repositories the user only collaborates on, so AutoBump on the bot's token no longer skips the private ones
+- changed the Go modules `golang.org/x/mod` from `v0.43.0` to `v0.44.0`, `golang.org/x/net` from `v0.63.0` to `v0.65.0`, `golang.org/x/sys` from `v0.50.0` to `v0.51.0` and `golang.org/x/term` from `v0.48.0` to `v0.49.0`
+- changed the Go version from `1.27.4` to `1.27.5`
+
 ## [3.6.1] - 2026-12-09
 
 ### Changed
