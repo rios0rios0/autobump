@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed `autobump run` exiting 0 when a repository failed: every repository is still processed, and the run now ends with a summary naming each failed repository and its error and exits 1; `autobump <path>` and `autobump self-update` exit 1 when they fail too'
-time: '2026-12-16T04:18:26.997796475Z'

@@ -22,6 +22,26 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-16
+
+### Added
+
+- added the `id-token: write` and `attestations: write` grants to the CI/CD workflow, so the shared Go binary pipeline can attest the build provenance of each release's archives with GitHub artifact attestations (verifiable with `gh attestation verify <archive> --repo rios0rios0/autobump --signer-workflow rios0rios0/pipelines/.github/workflows/go-binary.yaml`) once the pipeline supports it; until then the grants are unused
+
+### Changed
+
+- changed the Go modules `github.com/rios0rios0/cliforge` from `v0.5.5` to `v0.5.6`, `github.com/rios0rios0/langforge` from `v1.1.15` to `v1.1.16` and `github.com/rios0rios0/testkit` from `v0.3.10` to `v0.3.11`
+- changed the SHA-256 helper of `install.sh` to print nothing for an unknown hash tool, so the checksum check fails instead of depending on how the tool was chosen, and to name the file it hashes
+
+### Fixed
+
+- fixed `autobump run` exiting 0 when a repository failed: every repository is still processed, and the run now ends with a summary naming each failed repository and its error and exits 1; `autobump <path>` and `autobump self-update` exit 1 when they fail too
+- fixed `install.sh` failing with HTTP 403 when many installs shared one address, such as the jobs of a CI runner pool: it now finds the latest release on github.com instead of the GitHub REST API, whose anonymous limit is 60 requests an hour per address
+
+### Security
+
+- changed `install.sh` to install the downloaded archive only when its SHA-256 matches the `checksums.txt` published with the release, failing when it does not match, the release publishes no checksums, or no SHA-256 tool is available
+
 ## [3.6.2] - 2026-12-15
 
 ### Changed

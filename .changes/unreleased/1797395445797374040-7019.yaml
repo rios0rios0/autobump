@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed the SHA-256 helper of `install.sh` to print nothing for an unknown hash tool, so the checksum check fails instead of depending on how the tool was chosen, and to name the file it hashes'
-time: '2026-12-16T04:30:45.797310622Z'
