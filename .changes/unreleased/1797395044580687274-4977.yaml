@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed `install.sh` failing with HTTP 403 when many installs shared one address, such as the jobs of a CI runner pool: it now finds the latest release on github.com instead of the GitHub REST API, whose anonymous limit is 60 requests an hour per address'
+time: '2026-12-16T04:24:04.580627455Z'
