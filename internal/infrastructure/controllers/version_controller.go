@@ -22,8 +22,9 @@ func (it *VersionController) GetBind() entities.ControllerBind {
 	}
 }
 
-func (it *VersionController) Execute(_ *cobra.Command, _ []string) {
+func (it *VersionController) Execute(_ *cobra.Command, _ []string) error {
 	it.command.Execute()
+	return nil
 }
 
 // AddFlags adds version-specific flags to the given Cobra command.

@@ -152,7 +152,7 @@ autobump/
 ### Key Domain Interfaces
 
 - `Language` (in `internal/domain/entities/`) -- `GetProjectName() (string, error)`
-- `Controller` (in `internal/domain/entities/`) -- `GetBind() ControllerBind`, `Execute(cmd, args)`
+- `Controller` (in `internal/domain/entities/`) -- `GetBind() ControllerBind`, `Execute(cmd, args) error`; the error is the exit status: `main` logs it and exits 1. `run` never stops at a failed repository: `IterateProjects` and `DiscoverAndProcess` return every failure joined, and `RunController.Execute` returns them under `ErrRunFailed` as the run's final summary
 - `RepositoryDiscoverer` -- re-exported from gitforge; `Name() string`, `DiscoverRepositories(ctx, org) ([]Repository, error)`
 - `ForgeProvider`/`LocalGitAuthProvider` -- gitforge interfaces for Git hosting provider adapters
 

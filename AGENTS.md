@@ -83,6 +83,15 @@ Dependencies always point inward: infrastructure → domain, never the reverse.
 
 The `run` command auto-detects the mode: if the config has a `providers` section, it discovers repos via APIs; if it has a `projects` section, it iterates the static list. Both can run together.
 
+A failure is the exit status. `Controller.Execute` returns the command's error, and `main` logs it
+and exits 1; `silenceRunFailure` keeps cobra from printing the usage text or a second copy of an
+error that arrives after the command line was validated. `IterateProjects` and
+`DiscoverAndProcess` never stop at a failed repository: they return every failure joined, each
+prefixed with what failed, and `RunController.Execute` returns them under `ErrRunFailed` as the
+run's final summary. Keep the log lines `Failed to initialize provider`, `Failed to discover repos
+in` and `Discovery complete: N repos processed, M errors` as they are: the scheduled workflow in
+rios0rios0/autobump-automation parses them.
+
 ### Language Detection Strategy
 
 Three-stage fallback in `DetectProjectLanguage`:

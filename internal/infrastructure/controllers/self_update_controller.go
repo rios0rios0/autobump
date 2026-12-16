@@ -1,9 +1,10 @@
 package controllers
 
 import (
+	"fmt"
+
 	"github.com/rios0rios0/autobump/internal/domain/commands"
 	"github.com/rios0rios0/autobump/internal/domain/entities"
-	logger "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -23,24 +24,21 @@ func (it *SelfUpdateController) GetBind() entities.ControllerBind {
 	}
 }
 
-func (it *SelfUpdateController) Execute(cmd *cobra.Command, _ []string) {
+func (it *SelfUpdateController) Execute(cmd *cobra.Command, _ []string) error {
 	dryRun, err := cmd.Flags().GetBool("dry-run")
 	if err != nil {
-		logger.Errorf("failed to read --dry-run flag: %v", err)
-		return
+		return fmt.Errorf("failed to read --dry-run flag: %w", err)
 	}
 
 	force, err := cmd.Flags().GetBool("force")
 	if err != nil {
-		logger.Errorf("failed to read --force flag: %v", err)
-		return
+		return fmt.Errorf("failed to read --force flag: %w", err)
 	}
 
-	err = it.command.Execute(dryRun, force)
-	if err != nil {
-		logger.Errorf("Self-update failed: %s", err)
-		return
+	if err = it.command.Execute(dryRun, force); err != nil {
+		return fmt.Errorf("self-update failed: %w", err)
 	}
+	return nil
 }
 
 // AddFlags adds self-update-specific flags to the given Cobra command.

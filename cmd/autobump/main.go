@@ -46,6 +46,15 @@ func checksForUpdates(command *cobra.Command) bool {
 	}, command.Name())
 }
 
+// silenceRunFailure is called once cobra has parsed and validated the command line, as a
+// command starts its controller. An error from then on is the run's own failure rather than a
+// usage mistake: cobra neither prints the usage text for it nor its own copy of the error, so
+// main's log line reports it once before the process exits non-zero.
+func silenceRunFailure(command *cobra.Command) {
+	command.SilenceUsage = true
+	command.SilenceErrors = true
+}
+
 func buildRootCommand(rootController *controllers.RootController) *cobra.Command {
 	//nolint:exhaustruct // Minimal Command initialization with required fields only
 	cmd := &cobra.Command{
@@ -68,8 +77,8 @@ Usage modes:
 			if len(args) == 0 {
 				return command.Help()
 			}
-			rootController.Execute(command, args)
-			return nil
+			silenceRunFailure(command)
+			return rootController.Execute(command, args)
 		},
 	}
 
@@ -111,8 +120,9 @@ func addSubcommands(
 			Use:   bind.Use,
 			Short: bind.Short,
 			Long:  bind.Long,
-			Run: func(command *cobra.Command, arguments []string) {
-				ctrl.Execute(command, arguments)
+			RunE: func(command *cobra.Command, arguments []string) error {
+				silenceRunFailure(command)
+				return ctrl.Execute(command, arguments)
 			},
 		}
 
@@ -136,9 +146,10 @@ func addSubcommands(
 		Use:    "batch",
 		Short:  "Deprecated: use 'run' instead",
 		Hidden: true,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			logger.Warn("'batch' is deprecated, use 'run' instead")
-			runController.Execute(cmd, args)
+			silenceRunFailure(cmd)
+			return runController.Execute(cmd, args)
 		},
 	}
 	//nolint:exhaustruct // Minimal Command initialization with required fields only
@@ -146,9 +157,10 @@ func addSubcommands(
 		Use:    "discover",
 		Short:  "Deprecated: use 'run' instead",
 		Hidden: true,
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			logger.Warn("'discover' is deprecated, use 'run' instead")
-			runController.Execute(cmd, args)
+			silenceRunFailure(cmd)
+			return runController.Execute(cmd, args)
 		},
 	}
 	// `local` is gone, but leaving nothing in its place is worse than a deprecation
@@ -161,9 +173,10 @@ func addSubcommands(
 		Short:  "Deprecated: use 'autobump [path]' instead",
 		Hidden: true,
 		Args:   cobra.MaximumNArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			logger.Warn("'local' was removed in 3.0.0, use 'autobump [path]' instead")
-			rootController.Execute(cmd, args)
+			silenceRunFailure(cmd)
+			return rootController.Execute(cmd, args)
 		},
 	}
 	localCmd.Flags().StringP("language", "l", "", "project language")
@@ -214,8 +227,10 @@ func main() {
 	appContext := injectAppContext()
 	addSubcommands(rootCmd, appContext, rootController)
 
+	// A command's failure -- a project a run could not process included -- is the exit status,
+	// so a scheduled job running AutoBump fails with it instead of passing.
 	if err := rootCmd.Execute(); err != nil {
-		logger.Errorf("Uncaught error: %v", err)
+		logger.Error(err)
 		os.Exit(1)
 	}
 }

@@ -1329,29 +1329,33 @@ func checkPullRequestExists(ctx *RepoContext, branchName string) (bool, error) {
 }
 
 // IterateProjects iterates over the projects and processes them using the ProcessRepo function.
+//
+// A project that fails does not stop the ones after it. The error returned joins every
+// failure, each prefixed with its project's path, and is nil only when no project failed: a
+// later success must not hide an earlier failure.
 func IterateProjects(globalConfig *entities.GlobalConfig) error {
-	var err error
+	var failures []error
 	for _, project := range globalConfig.Projects {
 		// verify if the project path exists
-		if _, err = os.Stat(project.Path); os.IsNotExist(err) {
+		if _, err := os.Stat(project.Path); os.IsNotExist(err) {
 			// if the project path does not exist, check if it is a remote repository
 			if !strings.HasPrefix(project.Path, "https://") &&
 				!strings.HasPrefix(project.Path, "git@") {
 				// if it is neither a local path nor a remote repository, skip the project
 				logger.Errorf("Project path does not exist: %s\n", project.Path)
 				logger.Warn("Skipping project")
-				err = ErrProjectPathDoesNotExist
+				failures = append(failures, fmt.Errorf("%s: %w", project.Path, ErrProjectPathDoesNotExist))
 				continue
 			}
 		}
 
-		err = ProcessRepo(globalConfig, &project)
-		if err != nil {
+		if err := ProcessRepo(globalConfig, &project); err != nil {
 			logger.Errorf("Error processing project at %s: %v\n", project.Path, err)
+			failures = append(failures, fmt.Errorf("%s: %w", project.Path, err))
 		}
 	}
 
-	return err
+	return errors.Join(failures...)
 }
 
 // filterRepositories removes repositories that match the exclusion criteria
@@ -1380,19 +1384,22 @@ func filterRepositories(
 }
 
 // DiscoverAndProcess discovers repositories from configured providers and processes each one.
+//
+// A provider, an organization or a repository that fails does not stop the rest. The error
+// returned joins every failure, each naming what failed, and is nil only when nothing did.
 func DiscoverAndProcess(
 	ctx context.Context,
 	globalConfig *entities.GlobalConfig,
 	registry *infraRepos.ProviderRegistry,
 ) error {
 	totalRepos := 0
-	totalErrors := 0
+	var failures []error
 
 	for _, provCfg := range globalConfig.Providers {
 		discoverer, err := registry.GetDiscoverer(provCfg.Type, provCfg.Token)
 		if err != nil {
 			logger.Errorf("Failed to initialize provider %q: %v", provCfg.Type, err)
-			totalErrors++
+			failures = append(failures, fmt.Errorf("failed to initialize provider %q: %w", provCfg.Type, err))
 			continue
 		}
 
@@ -1404,7 +1411,7 @@ func DiscoverAndProcess(
 			repos, discoverErr := discoverer.DiscoverRepositories(ctx, org)
 			if discoverErr != nil {
 				logger.Errorf("Failed to discover repos in %q: %v", org, discoverErr)
-				totalErrors++
+				failures = append(failures, fmt.Errorf("failed to discover repos in %q: %w", org, discoverErr))
 				continue
 			}
 
@@ -1419,14 +1426,14 @@ func DiscoverAndProcess(
 						"Error processing %s/%s: %v",
 						repo.Organization, repo.Name, processErr,
 					)
-					totalErrors++
+					failures = append(failures, fmt.Errorf("%s/%s: %w", repo.Organization, repo.Name, processErr))
 				}
 			}
 		}
 	}
 
-	logger.Infof("Discovery complete: %d repos processed, %d errors", totalRepos, totalErrors)
-	return nil
+	logger.Infof("Discovery complete: %d repos processed, %d errors", totalRepos, len(failures))
+	return errors.Join(failures...)
 }
 
 // repoToProjectConfig converts a discovered Repository into a ProjectConfig

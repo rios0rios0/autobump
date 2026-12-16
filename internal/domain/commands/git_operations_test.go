@@ -738,8 +738,57 @@ func TestIterateProjects(t *testing.T) {
 		err := commands.IterateProjects(globalConfig)
 
 		// then
-		require.Error(t, err)
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
+		assert.Contains(t, err.Error(), "/nonexistent/local/path: ")
 	})
+
+	t.Run("should name every project whose path does not exist when several do not", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		globalConfig := entitybuilders.NewGlobalConfigBuilder().
+			WithProjects([]entities.ProjectConfig{
+				{Path: "/nonexistent/first", Name: "first"},
+				{Path: "/nonexistent/second", Name: "second"},
+			}).
+			WithLanguagesConfig(map[string]entities.LanguageConfig{}).
+			BuildGlobalConfig()
+
+		// when
+		err := commands.IterateProjects(globalConfig)
+
+		// then
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
+		assert.Contains(t, err.Error(), "/nonexistent/first: ")
+		assert.Contains(t, err.Error(), "/nonexistent/second: ")
+	})
+}
+
+// unparseableChlogFragment carries the defect that stopped every release of
+// medhub-life/.github-private for six weeks: text continued onto the `time:` line, which then
+// no longer parses as a timestamp.
+const unparseableChlogFragment = "kind: 'Fixed'\nbody: 'fixed the parser'\n" +
+	"time: 2026-11-03T01:48:28.640490767Z; and kept the rest\n"
+
+// createReleasedRepo creates a repository whose changelog has nothing unreleased, which
+// ProcessRepo finishes without error and without a release.
+func createReleasedRepo(t *testing.T) string {
+	t.Helper()
+
+	repoPath, _ := createTestRepo(t)
+	changelog := "# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n### Added\n\n- added initial release\n"
+	require.NoError(t, os.WriteFile(filepath.Join(repoPath, "CHANGELOG.md"), []byte(changelog), 0o600))
+	return repoPath
+}
+
+// createUnparseableRepo creates a released repository carrying unparseableChlogFragment, so
+// ProcessRepo fails on it the way it failed on medhub-life/.github-private.
+func createUnparseableRepo(t *testing.T) string {
+	t.Helper()
+
+	repoPath := createReleasedRepo(t)
+	writeFragment(t, repoPath, "1793670508640532574-e23d.yaml", unparseableChlogFragment)
+	return repoPath
 }
 
 // TestCloneRepoIfNeeded is deliberately not parallel: it mutates package-level globals that other tests read.
@@ -1556,5 +1605,52 @@ func TestIterateProjectsExtended(t *testing.T) {
 
 		// then -- remote clone will fail (no auth), but both paths are exercised
 		require.Error(t, err)
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should name every failed project and keep going when a later project succeeds", func(t *testing.T) {
+		// given -- the first and last projects fail the way medhub-life/.github-private did,
+		// and the one between them succeeds: neither the failure nor the success may stop the
+		// run, and the success must not hide the failure before it
+		brokenFirst := createUnparseableRepo(t)
+		healthy := createReleasedRepo(t)
+		brokenLast := createUnparseableRepo(t)
+
+		globalConfig := entitybuilders.NewGlobalConfigBuilder().
+			WithProjects([]entities.ProjectConfig{
+				{Path: brokenFirst, Name: "broken-first", Language: "golang"},
+				{Path: healthy, Name: "healthy", Language: "golang"},
+				{Path: brokenLast, Name: "broken-last", Language: "golang"},
+			}).
+			WithLanguagesConfig(map[string]entities.LanguageConfig{}).
+			BuildGlobalConfig()
+
+		// when
+		err := commands.IterateProjects(globalConfig)
+
+		// then
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), brokenFirst+": failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), brokenLast+": failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), `extra text: "; and kept the rest"`)
+		assert.NotContains(t, err.Error(), healthy+": ")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should return nil when every project succeeds", func(t *testing.T) {
+		// given
+		globalConfig := entitybuilders.NewGlobalConfigBuilder().
+			WithProjects([]entities.ProjectConfig{
+				{Path: createReleasedRepo(t), Name: "first", Language: "golang"},
+				{Path: createReleasedRepo(t), Name: "second", Language: "golang"},
+			}).
+			WithLanguagesConfig(map[string]entities.LanguageConfig{}).
+			BuildGlobalConfig()
+
+		// when
+		err := commands.IterateProjects(globalConfig)
+
+		// then
+		require.NoError(t, err)
 	})
 }
