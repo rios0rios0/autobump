@@ -1,12 +1,26 @@
 package controllers
 
 import (
+	"errors"
+	"fmt"
+
 	logger "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
 	"github.com/rios0rios0/autobump/internal/domain/commands"
 	"github.com/rios0rios0/autobump/internal/domain/entities"
 	infraRepos "github.com/rios0rios0/autobump/internal/infrastructure/repositories"
+)
+
+var (
+	// ErrNoProvidersOrProjects is returned when the configuration gives `run` nothing to process.
+	ErrNoProvidersOrProjects = errors.New(
+		"no 'providers' or 'projects' configured; add at least one section to the config file",
+	)
+
+	// ErrRunFailed heads the summary a run ends with when anything in it failed: the lines
+	// after it name each failed project (or provider, or organization) and its error.
+	ErrRunFailed = errors.New("the run finished with failures")
 )
 
 // RunController handles the "run" subcommand (batch + discover engine).
@@ -39,7 +53,12 @@ This is the main command intended to be used in a cronjob or CI pipeline.`,
 }
 
 // Execute runs the batch and/or discover mode based on config content.
-func (it *RunController) Execute(cmd *cobra.Command, _ []string) {
+//
+// One project failing does not stop the others, and providers that cannot be used do not stop
+// the static project list. When anything failed, the error returned is the run's final summary,
+// naming each failure and its error, so the process exits non-zero instead of reporting success
+// over a repository that could not be processed.
+func (it *RunController) Execute(cmd *cobra.Command, _ []string) error {
 	verbose, _ := cmd.Flags().GetBool("verbose")
 	if verbose {
 		logger.SetLevel(logger.DebugLevel)
@@ -49,8 +68,7 @@ func (it *RunController) Execute(cmd *cobra.Command, _ []string) {
 
 	globalConfig, err := findReadAndValidateConfig(configPath)
 	if err != nil {
-		logger.Errorf("failed to read config: %v", err)
-		return
+		return fmt.Errorf("failed to read config: %w", err)
 	}
 	applySkipCleanupFlag(cmd, globalConfig)
 
@@ -58,11 +76,7 @@ func (it *RunController) Execute(cmd *cobra.Command, _ []string) {
 	hasProjects := len(globalConfig.Projects) > 0
 
 	if !hasProviders && !hasProjects {
-		logger.Error(
-			"no 'providers' or 'projects' configured; " +
-				"add at least one section to the config file",
-		)
-		return
+		return ErrNoProvidersOrProjects
 	}
 
 	// A run that was killed could not remove the clone it was working in, and on a
@@ -70,26 +84,28 @@ func (it *RunController) Execute(cmd *cobra.Command, _ []string) {
 	commands.CleanupStaleWorkspaces()
 
 	// Run provider-based discovery if providers are configured
+	var providersErr error
 	if hasProviders {
 		if validateErr := entities.ValidateProviders(globalConfig.Providers); validateErr != nil {
-			logger.Errorf("provider validation failed: %v", validateErr)
+			providersErr = fmt.Errorf("provider validation failed: %w", validateErr)
+			logger.Error(providersErr)
 		} else {
 			logger.Info("Running provider discovery...")
-			if discoverErr := commands.DiscoverAndProcess(
-				cmd.Context(), globalConfig, it.providerRegistry,
-			); discoverErr != nil {
-				logger.Errorf("discover failed: %v", discoverErr)
-			}
+			providersErr = commands.DiscoverAndProcess(cmd.Context(), globalConfig, it.providerRegistry)
 		}
 	}
 
 	// Run static project list if projects are configured
+	var projectsErr error
 	if hasProjects {
 		logger.Info("Processing static project list...")
-		if iterateErr := commands.IterateProjects(globalConfig); iterateErr != nil {
-			logger.Errorf("batch processing failed: %v", iterateErr)
-		}
+		projectsErr = commands.IterateProjects(globalConfig)
 	}
+
+	if failures := errors.Join(providersErr, projectsErr); failures != nil {
+		return fmt.Errorf("%w:\n%w", ErrRunFailed, failures)
+	}
+	return nil
 }
 
 // AddFlags adds run-specific flags to the given Cobra command.

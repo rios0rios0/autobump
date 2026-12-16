@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -24,8 +25,9 @@ func NewRootController() *RootController {
 	return &RootController{}
 }
 
-// Execute runs the single-repo bump process.
-func (it *RootController) Execute(cmd *cobra.Command, args []string) {
+// Execute runs the single-repo bump process. Its error, nil when the repository was
+// processed, is the process's exit status: main logs it and exits non-zero.
+func (it *RootController) Execute(cmd *cobra.Command, args []string) error {
 	verbose, _ := cmd.Flags().GetBool("verbose")
 	if verbose {
 		logger.SetLevel(logger.DebugLevel)
@@ -36,8 +38,7 @@ func (it *RootController) Execute(cmd *cobra.Command, args []string) {
 
 	globalConfig, err := findReadAndValidateConfig(configPath)
 	if err != nil {
-		logger.Errorf("failed to read config: %v", err)
-		return
+		return fmt.Errorf("failed to read config: %w", err)
 	}
 	applySkipCleanupFlag(cmd, globalConfig)
 
@@ -48,17 +49,14 @@ func (it *RootController) Execute(cmd *cobra.Command, args []string) {
 
 	repoDir, err = filepath.Abs(repoDir)
 	if err != nil {
-		logger.Errorf("failed to resolve path: %v", err)
-		return
+		return fmt.Errorf("failed to resolve path: %w", err)
 	}
 
 	if _, statErr := os.Stat(repoDir); statErr != nil {
 		if os.IsNotExist(statErr) {
-			logger.Errorf("path does not exist: %s", repoDir)
-		} else {
-			logger.Errorf("failed to access path %s: %v", repoDir, statErr)
+			return fmt.Errorf("%w: %s", commands.ErrProjectPathDoesNotExist, repoDir)
 		}
-		return
+		return fmt.Errorf("failed to access path %s: %w", repoDir, statErr)
 	}
 
 	projectConfig := &entities.ProjectConfig{
@@ -69,15 +67,15 @@ func (it *RootController) Execute(cmd *cobra.Command, args []string) {
 	if projectConfig.Language == "" {
 		detectedLanguage, detectErr := commands.DetectProjectLanguage(globalConfig, repoDir)
 		if detectErr != nil {
-			logger.Errorf("failed to detect project language: %v", detectErr)
-			return
+			return fmt.Errorf("failed to detect project language: %w", detectErr)
 		}
 		projectConfig.Language = detectedLanguage
 	}
 
 	if processErr := commands.ProcessRepo(globalConfig, projectConfig); processErr != nil {
-		logger.Errorf("failed to process repo: %v", processErr)
+		return fmt.Errorf("failed to process repo: %w", processErr)
 	}
+	return nil
 }
 
 // AddFlags adds local-specific flags to the given Cobra command.

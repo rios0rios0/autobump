@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/rios0rios0/autobump/internal/domain/commands"
+	"github.com/rios0rios0/autobump/internal/infrastructure/controllers"
 )
 
 func TestInjectAppContext(t *testing.T) {
@@ -171,7 +177,7 @@ func TestAddSubcommands(t *testing.T) {
 func TestSubcommandExecution(t *testing.T) {
 	t.Parallel()
 
-	t.Run("should execute run subcommand without panic", func(t *testing.T) {
+	t.Run("should return the run subcommand's failure when its config cannot be read", func(t *testing.T) {
 		t.Parallel()
 
 		// given
@@ -185,15 +191,14 @@ func TestSubcommandExecution(t *testing.T) {
 		runCmd.Flags().Bool("verbose", false, "")
 		runCmd.Flags().String("config", "/nonexistent/config.yaml", "")
 
-		// when / then -- will fail at config loading but shouldn't panic
-		assert.NotPanics(t, func() {
-			if runCmd.Run != nil {
-				runCmd.Run(runCmd, []string{})
-			}
-		})
+		// when
+		err = runCmd.RunE(runCmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 
-	t.Run("should execute the deprecated local subcommand without panic", func(t *testing.T) {
+	t.Run("should return the deprecated local subcommand's failure when its config cannot be read", func(t *testing.T) {
 		t.Parallel()
 
 		// given
@@ -207,15 +212,14 @@ func TestSubcommandExecution(t *testing.T) {
 		localCmd.Flags().Bool("verbose", false, "")
 		localCmd.Flags().String("config", "/nonexistent/config.yaml", "")
 
-		// when / then
-		assert.NotPanics(t, func() {
-			if localCmd.Run != nil {
-				localCmd.Run(localCmd, []string{})
-			}
-		})
+		// when
+		err = localCmd.RunE(localCmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 
-	t.Run("should execute deprecated batch command without panic", func(t *testing.T) {
+	t.Run("should return the deprecated batch command's failure when its config cannot be read", func(t *testing.T) {
 		t.Parallel()
 
 		// given
@@ -230,15 +234,14 @@ func TestSubcommandExecution(t *testing.T) {
 		batchCmd.Flags().Bool("verbose", false, "")
 		batchCmd.Flags().String("config", "/nonexistent/config.yaml", "")
 
-		// when / then -- batch delegates to RunController.Execute
-		assert.NotPanics(t, func() {
-			if batchCmd.Run != nil {
-				batchCmd.Run(batchCmd, []string{})
-			}
-		})
+		// when -- batch delegates to RunController.Execute
+		err = batchCmd.RunE(batchCmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 
-	t.Run("should execute deprecated discover command without panic", func(t *testing.T) {
+	t.Run("should return the deprecated discover command's failure when its config cannot be read", func(t *testing.T) {
 		t.Parallel()
 
 		// given
@@ -252,12 +255,11 @@ func TestSubcommandExecution(t *testing.T) {
 		discoverCmd.Flags().Bool("verbose", false, "")
 		discoverCmd.Flags().String("config", "/nonexistent/config.yaml", "")
 
-		// when / then
-		assert.NotPanics(t, func() {
-			if discoverCmd.Run != nil {
-				discoverCmd.Run(discoverCmd, []string{})
-			}
-		})
+		// when
+		err = discoverCmd.RunE(discoverCmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 }
 
@@ -278,17 +280,92 @@ func TestBuildRootCommandRunE(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("should delegate to local controller when args provided", func(t *testing.T) {
+	t.Run("should return the root controller's failure when args provided", func(t *testing.T) {
 		t.Parallel()
 
 		// given
-		ctrl := injectRootController()
-		cmd := buildRootCommand(ctrl)
+		cfgPath := writeNothingToRunConfig(t)
 
-		// when -- passes a nonexistent path, Execute will log error but RunE returns nil
-		err := cmd.RunE(cmd, []string{"/nonexistent/path"})
+		// when -- the path does not exist, which used to be logged with the run still passing
+		_, err := executeCommandLine(t, "--config", cfgPath, "/nonexistent/path")
 
 		// then
-		require.NoError(t, err)
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
+	})
+}
+
+// executeCommandLine runs args through autobump's whole command tree, as main does, and
+// returns everything cobra printed and the error main would log before exiting non-zero.
+func executeCommandLine(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	ctrl := injectRootController()
+	rootCmd := buildRootCommand(ctrl)
+	addSubcommands(rootCmd, injectAppContext(), ctrl)
+
+	var output bytes.Buffer
+	rootCmd.SetOut(&output)
+	rootCmd.SetErr(&output)
+	rootCmd.SetArgs(args)
+
+	err := rootCmd.Execute()
+	return output.String(), err
+}
+
+// writeNothingToRunConfig writes an operator configuration that names no provider and no
+// project, so a command fails without reaching a repository.
+func writeNothingToRunConfig(t *testing.T) string {
+	t.Helper()
+
+	cfgPath := filepath.Join(t.TempDir(), "autobump.yaml")
+	require.NoError(t, os.WriteFile(cfgPath, []byte("languages:\n  golang:\n    extensions:\n      - 'go'\n"), 0o600))
+	return cfgPath
+}
+
+func TestCommandFailure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("should return a run's failure without the usage or cobra's echo when it fails", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		cfgPath := writeNothingToRunConfig(t)
+
+		// when
+		output, err := executeCommandLine(t, "run", "--config", cfgPath)
+
+		// then -- main logs the failure once and exits non-zero; cobra adds nothing to it
+		require.ErrorIs(t, err, controllers.ErrNoProvidersOrProjects)
+		assert.NotContains(t, output, "Usage:")
+		assert.NotContains(t, output, "Error:")
+	})
+
+	t.Run("should return a path's failure without the usage or cobra's echo when it fails", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		cfgPath := writeNothingToRunConfig(t)
+
+		// when
+		output, err := executeCommandLine(t, "--config", cfgPath, "/nonexistent/path")
+
+		// then
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
+		assert.NotContains(t, output, "Usage:")
+		assert.NotContains(t, output, "Error:")
+	})
+
+	t.Run("should still print the usage and the error when the command line is invalid", func(t *testing.T) {
+		t.Parallel()
+
+		// given -- the root command takes one path at most
+
+		// when
+		output, err := executeCommandLine(t, "one", "two")
+
+		// then
+		require.Error(t, err)
+		assert.Contains(t, output, "Error: accepts at most 1 arg(s), received 2")
+		assert.Contains(t, output, "Usage:")
 	})
 }

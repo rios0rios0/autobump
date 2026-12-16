@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -187,7 +188,7 @@ func TestDiscoverAndProcess(t *testing.T) {
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should log error and continue when provider type is invalid", func(t *testing.T) {
+	t.Run("should return an error naming the provider when it cannot be initialized", func(t *testing.T) {
 		// given
 		globalConfig := entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig()
 		globalConfig.Providers = []entities.ProviderConfig{
@@ -199,11 +200,11 @@ func TestDiscoverAndProcess(t *testing.T) {
 		err := commands.DiscoverAndProcess(context.Background(), globalConfig, registry)
 
 		// then
-		require.NoError(t, err)
+		require.ErrorContains(t, err, `failed to initialize provider "nonexistent"`)
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should handle multiple providers with mixed valid and invalid types", func(t *testing.T) {
+	t.Run("should return an error naming every provider when several cannot be initialized", func(t *testing.T) {
 		// given
 		globalConfig := entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig()
 		globalConfig.Providers = []entities.ProviderConfig{
@@ -217,7 +218,126 @@ func TestDiscoverAndProcess(t *testing.T) {
 		// when
 		err := commands.DiscoverAndProcess(context.Background(), globalConfig, registry)
 
-		// then -- errors are logged internally, function always returns nil
+		// then -- the first provider's failure does not stop the second from being tried
+		require.ErrorContains(t, err, `failed to initialize provider "nonexistent"`)
+		assert.Contains(t, err.Error(), `failed to initialize provider "also-invalid"`)
+	})
+}
+
+// repositoryDiscovererStub answers each organization with the repositories, or the error,
+// it was given for that organization.
+type repositoryDiscovererStub struct {
+	repositories map[string][]gitforgeEntities.Repository
+	errs         map[string]error
+}
+
+func (s *repositoryDiscovererStub) Name() string { return "stub" }
+
+func (s *repositoryDiscovererStub) DiscoverRepositories(
+	_ context.Context, org string,
+) ([]gitforgeEntities.Repository, error) {
+	return s.repositories[org], s.errs[org]
+}
+
+// discoveredRepository is a repository discovery reports in org, served from a local path.
+func discoveredRepository(org, name, path string) gitforgeEntities.Repository {
+	return gitforgeEntities.Repository{Organization: org, Name: name, RemoteURL: path}
+}
+
+// discoverFrom returns a configuration whose single provider discovers orgs through
+// discoverer, and the registry that provider resolves in.
+func discoverFrom(
+	discoverer gitforgeEntities.RepositoryDiscoverer, orgs ...string,
+) (*entities.GlobalConfig, *repositories.ProviderRegistry) {
+	registry := repositories.NewProviderRegistry()
+	registry.RegisterDiscoverer("stub", func(string) gitforgeEntities.RepositoryDiscoverer {
+		return discoverer
+	})
+	commands.SetProviderRegistry(registry)
+	commands.SetGitOperations(gitInfra.NewGitOperations(registry))
+
+	globalConfig := entitybuilders.NewGlobalConfigBuilder().
+		WithLanguagesConfig(map[string]entities.LanguageConfig{}).
+		BuildGlobalConfig()
+	globalConfig.Providers = []entities.ProviderConfig{
+		{Type: "stub", Token: "fixture-token-placeholder", Organizations: orgs},
+	}
+	return globalConfig, registry
+}
+
+// TestDiscoverAndProcessRepositories is deliberately not parallel: it mutates package-level
+// globals that other tests read, and sets HOME.
+//
+//nolint:paralleltest // test mutates global state or uses t.Setenv
+func TestDiscoverAndProcessRepositories(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(fakeHome, ".gitconfig"),
+		[]byte("[user]\n\tname = Test User\n\temail = test@test.com\n"),
+		0o600,
+	))
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should name every failed repository and keep going when another one succeeds", func(t *testing.T) {
+		// given -- the repository whose broken fragment went unnoticed for six weeks, one with
+		// nothing to release, and a second broken one after it
+		discoverer := &repositoryDiscovererStub{repositories: map[string][]gitforgeEntities.Repository{
+			"medhub-life": {
+				discoveredRepository("medhub-life", ".github-private", createUnparseableRepo(t)),
+				discoveredRepository("medhub-life", "healthy", createReleasedRepo(t)),
+				discoveredRepository("medhub-life", "also-broken", createUnparseableRepo(t)),
+			},
+		}}
+		globalConfig, registry := discoverFrom(discoverer, "medhub-life")
+
+		// when
+		err := commands.DiscoverAndProcess(context.Background(), globalConfig, registry)
+
+		// then
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "medhub-life/.github-private: failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), "medhub-life/also-broken: failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), `extra text: "; and kept the rest"`)
+		assert.NotContains(t, err.Error(), "medhub-life/healthy")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should name the organization and process the next one when its discovery fails", func(t *testing.T) {
+		// given
+		errDiscovery := errors.New("401 Bad credentials")
+		discoverer := &repositoryDiscovererStub{
+			errs: map[string]error{"unreachable-org": errDiscovery},
+			repositories: map[string][]gitforgeEntities.Repository{
+				"next-org": {discoveredRepository("next-org", "broken", createUnparseableRepo(t))},
+			},
+		}
+		globalConfig, registry := discoverFrom(discoverer, "unreachable-org", "next-org")
+
+		// when
+		err := commands.DiscoverAndProcess(context.Background(), globalConfig, registry)
+
+		// then
+		require.ErrorIs(t, err, errDiscovery)
+		assert.Contains(t, err.Error(), `failed to discover repos in "unreachable-org": 401 Bad credentials`)
+		assert.Contains(t, err.Error(), "next-org/broken: failed to parse chlog fragment")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should return nil when every discovered repository succeeds", func(t *testing.T) {
+		// given
+		discoverer := &repositoryDiscovererStub{repositories: map[string][]gitforgeEntities.Repository{
+			"medhub-life": {
+				discoveredRepository("medhub-life", "first", createReleasedRepo(t)),
+				discoveredRepository("medhub-life", "second", createReleasedRepo(t)),
+			},
+		}}
+		globalConfig, registry := discoverFrom(discoverer, "medhub-life")
+
+		// when
+		err := commands.DiscoverAndProcess(context.Background(), globalConfig, registry)
+
+		// then
 		require.NoError(t, err)
 	})
 }

@@ -366,6 +366,8 @@ autobump /path/to/repo        # Specific path
 
 AutoBump will automatically detect the project language, update the version files, update the CHANGELOG.md file, and create a merge request/pull request on your Git platform (GitLab, Azure DevOps, or GitHub). The pull request needs no configuration when you are signed in to `gh` or `az`; see [Forge API token](#forge-api-token).
 
+When the repository cannot be processed, AutoBump logs why and exits with status 1.
+
 You can manually specify the project language using the `-l` or `--language` flag:
 
 ```bash
@@ -447,6 +449,12 @@ autobump run
 ```
 
 AutoBump will process all configured sources (static project list and/or provider API discovery).
+
+One repository failing does not stop the others: every configured project and every discovered
+repository is still processed. When anything failed (a repository, or a provider or organization
+that could not be reached), the run ends with a summary naming each failure and its error, and
+exits with status 1, so the cron job or CI pipeline running it fails instead of passing. A run in
+which nothing failed exits 0.
 
 #### Disk Footprint
 

@@ -167,6 +167,36 @@ func createTestRepo(t *testing.T) (string, *git.Repository) {
 	return tmpDir, repo
 }
 
+// createReleasedRepo creates a repository whose changelog has nothing unreleased, which
+// AutoBump processes without error and without a release.
+func createReleasedRepo(t *testing.T) string {
+	t.Helper()
+
+	repoPath, _ := createTestRepo(t)
+	changelog := "# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n### Added\n\n- added initial release\n"
+	require.NoError(t, os.WriteFile(filepath.Join(repoPath, "CHANGELOG.md"), []byte(changelog), 0o600))
+	return repoPath
+}
+
+// createUnparseableRepo creates a released repository carrying the chlog fragment that
+// stopped every release of medhub-life/.github-private for six weeks: text continued onto
+// its `time:` line, which then no longer parses as a timestamp.
+func createUnparseableRepo(t *testing.T) string {
+	t.Helper()
+
+	repoPath := createReleasedRepo(t)
+	unreleasedDir := filepath.Join(repoPath, ".changes", "unreleased")
+	// The directory needs the owner execute bit for traversal, so 0o700 is least-privilege.
+	// nosemgrep: go.lang.correctness.permissions.file_permission.incorrect-default-permission
+	require.NoError(t, os.MkdirAll(unreleasedDir, 0o700))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(unreleasedDir, "1793670508640532574-e23d.yaml"),
+		[]byte("kind: 'Fixed'\nbody: 'fixed the parser'\ntime: 2026-11-03T01:48:28.640490767Z; and kept the rest\n"),
+		0o600,
+	))
+	return repoPath
+}
+
 // writeConfigFile writes a YAML config to a temp file and returns its path.
 func writeConfigFile(t *testing.T, content string) string {
 	t.Helper()
@@ -430,17 +460,18 @@ func TestRootControllerExecute(t *testing.T) {
 	commands.SetGitOperations(gitInfra.NewGitOperations(registry))
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should not panic when config file path is invalid", func(t *testing.T) {
+	t.Run("should return an error when the config file cannot be read", func(t *testing.T) {
 		// given
 		ctrl := controllers.NewRootController()
 		cmd := newTestCmd()
 		ctrl.AddFlags(cmd)
 		require.NoError(t, cmd.Flags().Set("config", "/nonexistent/config.yaml"))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{})
-		})
+		// when
+		err := ctrl.Execute(cmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
@@ -455,14 +486,15 @@ func TestRootControllerExecute(t *testing.T) {
 		require.NoError(t, cmd.Flags().Set("verbose", "true"))
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{"/nonexistent/path"})
-		})
+		// when
+		err := ctrl.Execute(cmd, []string{"/nonexistent/path"})
+
+		// then
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should not panic when repo path does not exist", func(t *testing.T) {
+	t.Run("should return an error naming the repo path when it does not exist", func(t *testing.T) {
 		// given
 		configContent := "languages:\n  golang:\n    extensions:\n      - 'go'\n"
 		cfgPath := writeConfigFile(t, configContent)
@@ -472,10 +504,12 @@ func TestRootControllerExecute(t *testing.T) {
 		ctrl.AddFlags(cmd)
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{"/nonexistent/repo/path"})
-		})
+		// when
+		err := ctrl.Execute(cmd, []string{"/nonexistent/repo/path"})
+
+		// then
+		require.ErrorIs(t, err, commands.ErrProjectPathDoesNotExist)
+		assert.Contains(t, err.Error(), "/nonexistent/repo/path")
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
@@ -495,10 +529,11 @@ func TestRootControllerExecute(t *testing.T) {
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 		require.NoError(t, cmd.Flags().Set("language", "golang"))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{repoPath})
-		})
+		// when
+		err := ctrl.Execute(cmd, []string{repoPath})
+
+		// then
+		require.NoError(t, err)
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
@@ -529,14 +564,15 @@ func TestRootControllerExecute(t *testing.T) {
 		ctrl.AddFlags(cmd)
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{repoPath})
-		})
+		// when
+		err = ctrl.Execute(cmd, []string{repoPath})
+
+		// then
+		require.NoError(t, err)
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should not panic when language detection fails", func(t *testing.T) {
+	t.Run("should return an error when language detection fails", func(t *testing.T) {
 		// given -- empty repo with no language markers
 		repoPath, _ := createTestRepo(t)
 		changelogPath := filepath.Join(repoPath, "CHANGELOG.md")
@@ -550,14 +586,15 @@ func TestRootControllerExecute(t *testing.T) {
 		ctrl.AddFlags(cmd)
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 
-		// when / then -- language detection will fail (no go.mod etc.), should log error
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{repoPath})
-		})
+		// when -- language detection fails: there is no go.mod or any other marker
+		err := ctrl.Execute(cmd, []string{repoPath})
+
+		// then
+		require.ErrorContains(t, err, "failed to detect project language")
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
-	t.Run("should process repo with unreleased entries until push fails", func(t *testing.T) {
+	t.Run("should return an error when the release cannot be pushed", func(t *testing.T) {
 		// given
 		repoPath, repo := createTestRepo(t)
 		changelogPath := filepath.Join(repoPath, "CHANGELOG.md")
@@ -582,10 +619,31 @@ func TestRootControllerExecute(t *testing.T) {
 		require.NoError(t, cmd.Flags().Set("config", cfgPath))
 		require.NoError(t, cmd.Flags().Set("language", "golang"))
 
-		// when / then
-		assert.NotPanics(t, func() {
-			ctrl.Execute(cmd, []string{repoPath})
-		})
+		// when -- the release is prepared, but the repository has no remote to push it to
+		err = ctrl.Execute(cmd, []string{repoPath})
+
+		// then
+		require.ErrorContains(t, err, "failed to process repo")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should return an error naming the chlog fragment when one cannot be parsed", func(t *testing.T) {
+		// given -- the defect that stopped medhub-life/.github-private's releases unnoticed
+		repoPath := createUnparseableRepo(t)
+		cfgPath := writeConfigFile(t, "languages:\n  golang:\n    extensions:\n      - 'go'\n")
+
+		ctrl := controllers.NewRootController()
+		cmd := newTestCmd()
+		ctrl.AddFlags(cmd)
+		require.NoError(t, cmd.Flags().Set("config", cfgPath))
+		require.NoError(t, cmd.Flags().Set("language", "golang"))
+
+		// when
+		err := ctrl.Execute(cmd, []string{repoPath})
+
+		// then
+		require.ErrorContains(t, err, "failed to process repo: failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), "1793670508640532574-e23d.yaml")
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
@@ -621,9 +679,10 @@ func TestRootControllerExecute(t *testing.T) {
 		require.NoError(t, cmd.Flags().Set("language", "golang"))
 
 		// when
-		ctrl.Execute(cmd, []string{repoPath})
+		err = ctrl.Execute(cmd, []string{repoPath})
 
 		// then
+		require.NoError(t, err)
 		written, err := os.ReadFile(filepath.Join(repoPath, "CHANGELOG.md"))
 		require.NoError(t, err)
 		assert.Equal(t, changelog, string(written), "the changelog must not be released")
@@ -663,78 +722,124 @@ func TestRunControllerExecute(t *testing.T) {
 	const languages = "languages:\n  golang:\n    extensions:\n      - 'go'\n"
 	const githubProvider = "providers:\n  - type: 'github'\n    token: 'fake-token'\n" +
 		"    organizations:\n      - 'nonexistent-org'\n"
+	project := func(path string) string {
+		return "  - path: '" + path + "'\n    language: 'golang'\n"
+	}
 
-	// Every case asserts the same thing, because it is the only thing Execute exposes:
-	// it logs and returns rather than reporting failure to its caller, so "did not
-	// panic" is the whole observable contract. What varies is the config it is handed.
+	// What varies is the config Execute is handed, and what it returns for it: nil when
+	// nothing failed, else the failure, which a run that got under way reports under
+	// ErrRunFailed. The registry has no discoverer, so a configured provider cannot be
+	// initialized: that is the failure the cases with a provider report.
 	testCases := []struct {
 		name string
-		// config receives the path of a repository with a releasable changelog, for the
-		// cases that need one to appear under `projects:`.
+		// config receives the path of a repository with nothing to release, for the cases
+		// that need one to appear under `projects:`.
 		config  func(repoPath string) string
 		verbose bool
+		// wantErr is the error Execute must return, matched with errors.Is, or nil when it
+		// must succeed; wantText is the part of its message that names the failure.
+		wantErr  error
+		wantText string
 	}{
 		{
-			name:   "should not panic when config has no providers and no projects",
-			config: func(string) string { return languages },
+			name:    "should return an error when config has no providers and no projects",
+			config:  func(string) string { return languages },
+			wantErr: controllers.ErrNoProvidersOrProjects,
 		},
 		{
-			name: "should iterate projects when projects are configured",
-			config: func(repoPath string) string {
-				return languages + "projects:\n  - path: '" + repoPath + "'\n    language: 'golang'\n"
-			},
+			name:   "should return nil when every configured project is processed",
+			config: func(repoPath string) string { return languages + "projects:\n" + project(repoPath) },
 		},
 		{
-			name: "should log error on invalid provider validation",
+			name: "should return an error when provider validation fails",
 			config: func(string) string {
 				return languages + "providers:\n  - type: ''\n    token: ''\n    organizations: []\n"
 			},
+			wantErr:  controllers.ErrRunFailed,
+			wantText: "provider validation failed",
 		},
 		{
-			name: "should run both when both providers and projects exist",
-			config: func(repoPath string) string {
-				return languages + githubProvider +
-					"projects:\n  - path: '" + repoPath + "'\n    language: 'golang'\n"
-			},
-		},
-		{
-			name:    "should set verbose log level when verbose flag is set",
-			config:  func(string) string { return languages },
+			name:    "should return nil when the verbose flag is set and every project is processed",
+			config:  func(repoPath string) string { return languages + "projects:\n" + project(repoPath) },
 			verbose: true,
 		},
 		{
-			name:   "should attempt discovery when providers are configured with valid type",
-			config: func(string) string { return languages + githubProvider },
+			name:     "should return an error naming the provider when it cannot be initialized",
+			config:   func(string) string { return languages + githubProvider },
+			wantErr:  controllers.ErrRunFailed,
+			wantText: `failed to initialize provider "github"`,
 		},
 	}
 
-	t.Run("should not panic when config file is invalid", func(t *testing.T) {
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should return an error when the config file cannot be read", func(t *testing.T) {
 		// given
 		cmd := newRunControllerCmd(t, "/nonexistent/config.yaml", false)
 
-		// when / then
-		assertRunControllerSurvives(t, registry, cmd)
+		// when
+		err := controllers.NewRunController(registry).Execute(cmd, []string{})
+
+		// then
+		require.ErrorContains(t, err, "failed to read config")
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			// given
-			repoPath, _ := createTestRepo(t)
-			changelog := "# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n" +
-				"### Added\n\n- added initial release\n"
-			require.NoError(
-				t,
-				os.WriteFile(filepath.Join(repoPath, "CHANGELOG.md"), []byte(changelog), 0o644),
-			)
-
-			cfgPath := writeConfigFile(t, testCase.config(repoPath))
+			cfgPath := writeConfigFile(t, testCase.config(createReleasedRepo(t)))
 			cmd := newRunControllerCmd(t, cfgPath, testCase.verbose)
 
-			// when / then
-			assertRunControllerSurvives(t, registry, cmd)
+			// when
+			err := controllers.NewRunController(registry).Execute(cmd, []string{})
+
+			// then
+			if testCase.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, testCase.wantErr)
+			assert.Contains(t, err.Error(), testCase.wantText)
 		})
 	}
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should process every project and name each failed one when some fail", func(t *testing.T) {
+		// given -- the first and last projects fail the way medhub-life/.github-private did,
+		// and the one between them has nothing to release
+		brokenFirst := createUnparseableRepo(t)
+		healthy := createReleasedRepo(t)
+		brokenLast := createUnparseableRepo(t)
+		cfgPath := writeConfigFile(
+			t, languages+"projects:\n"+project(brokenFirst)+project(healthy)+project(brokenLast),
+		)
+		cmd := newRunControllerCmd(t, cfgPath, false)
+
+		// when
+		err := controllers.NewRunController(registry).Execute(cmd, []string{})
+
+		// then -- the summary the run ends with names each failed project and its error
+		require.ErrorIs(t, err, controllers.ErrRunFailed)
+		assert.Contains(t, err.Error(), brokenFirst+": failed to parse chlog fragment")
+		assert.Contains(t, err.Error(), brokenLast+": failed to parse chlog fragment")
+		assert.NotContains(t, err.Error(), healthy+": ")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should still process the projects and name both failures when a provider fails", func(t *testing.T) {
+		// given
+		broken := createUnparseableRepo(t)
+		cfgPath := writeConfigFile(t, languages+githubProvider+"projects:\n"+project(broken))
+		cmd := newRunControllerCmd(t, cfgPath, false)
+
+		// when
+		err := controllers.NewRunController(registry).Execute(cmd, []string{})
+
+		// then
+		require.ErrorIs(t, err, controllers.ErrRunFailed)
+		assert.Contains(t, err.Error(), `failed to initialize provider "github"`)
+		assert.Contains(t, err.Error(), broken+": failed to parse chlog fragment")
+	})
 }
 
 // newRunControllerCmd builds the cobra command the RunController reads its flags from.
@@ -750,15 +855,42 @@ func newRunControllerCmd(t *testing.T, cfgPath string, verbose bool) *cobra.Comm
 	return cmd
 }
 
-// assertRunControllerSurvives runs the controller and asserts it did not panic, which is
-// the only outcome Execute makes visible.
-func assertRunControllerSurvives(
-	t *testing.T, registry *repositories.ProviderRegistry, cmd *cobra.Command,
-) {
-	t.Helper()
+func TestSelfUpdateControllerExecute(t *testing.T) {
+	t.Parallel()
 
-	ctrl := controllers.NewRunController(registry)
-	assert.NotPanics(t, func() {
-		ctrl.Execute(cmd, []string{})
+	t.Run("should return nil when the self-update succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		ctrl := controllers.NewSelfUpdateController(commands.NewSelfUpdateCommand(
+			func(_, _ bool) error { return nil },
+		))
+		cmd := &cobra.Command{}
+		ctrl.AddFlags(cmd)
+
+		// when
+		err := ctrl.Execute(cmd, []string{})
+
+		// then
+		require.NoError(t, err)
+	})
+
+	t.Run("should return the self-update's error when it fails", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		errDownload := errors.New("failed to download new version")
+		ctrl := controllers.NewSelfUpdateController(commands.NewSelfUpdateCommand(
+			func(_, _ bool) error { return errDownload },
+		))
+		cmd := &cobra.Command{}
+		ctrl.AddFlags(cmd)
+
+		// when
+		err := ctrl.Execute(cmd, []string{})
+
+		// then
+		require.ErrorIs(t, err, errDownload)
+		assert.Contains(t, err.Error(), "self-update failed")
 	})
 }
