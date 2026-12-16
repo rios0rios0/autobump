@@ -174,12 +174,14 @@ check_hash_tool() {
     fi
 }
 
-# Print the SHA-256 of a file in lowercase hex
+# Print the SHA-256 of a file in lowercase hex, or nothing, which no checksum matches
 sha256_of() {
+    target="$1"
     case "$HASH_CMD" in
-        sha256sum) sha256sum "$1" | cut -d' ' -f1 ;;
-        shasum)    shasum -a 256 "$1" | cut -d' ' -f1 ;;
-        openssl)   openssl dgst -sha256 "$1" | awk '{ print $NF }' ;;
+        sha256sum) sha256sum "$target" | cut -d' ' -f1 ;;
+        shasum)    shasum -a 256 "$target" | cut -d' ' -f1 ;;
+        openssl)   openssl dgst -sha256 "$target" | awk '{ print $NF }' ;;
+        *)         return 1 ;;
     esac
 }
 
