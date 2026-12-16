@@ -22,6 +22,21 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.6.3] - 2026-12-16
+
+### Changed
+
+- changed the SHA-256 helper of `install.sh` to print nothing for an unknown hash tool, so the checksum check fails instead of depending on how the tool was chosen, and to name the file it hashes
+
+### Fixed
+
+- fixed `autobump run` exiting 0 when a repository failed: every repository is still processed, and the run now ends with a summary naming each failed repository and its error and exits 1; `autobump <path>` and `autobump self-update` exit 1 when they fail too
+- fixed `install.sh` failing with HTTP 403 when many installs shared one address, such as the jobs of a CI runner pool: it now finds the latest release on github.com instead of the GitHub REST API, whose anonymous limit is 60 requests an hour per address
+
+### Security
+
+- changed `install.sh` to install the downloaded archive only when its SHA-256 matches the `checksums.txt` published with the release, failing when it does not match, the release publishes no checksums, or no SHA-256 tool is available
+
 ## [3.6.2] - 2026-12-15
 
 ### Changed
