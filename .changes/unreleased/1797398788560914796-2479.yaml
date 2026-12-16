@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added the `id-token: write` and `attestations: write` grants to the CI/CD workflow, so the shared Go binary pipeline can attest the build provenance of each release''s archives with GitHub artifact attestations (verifiable with `gh attestation verify <archive> --repo rios0rios0/autobump --signer-workflow rios0rios0/pipelines/.github/workflows/go-binary.yaml`) once the pipeline supports it; until then the grants are unused'
-time: '2026-12-16T05:26:28.560858002Z'
