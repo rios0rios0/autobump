@@ -32,7 +32,7 @@ AutoBump supports automatic language detection and version updates for:
 
 ## Installation
 
-### Quick Install (Recommended)
+### Quick Install
 
 Install `autobump` with a single command:
 
@@ -44,6 +44,16 @@ Or using wget:
 
 ```bash
 wget -qO- https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
+```
+
+The script finds the latest release on github.com instead of the GitHub API, so it needs no token,
+and it installs the archive only when its SHA-256 matches the `checksums.txt` published with the
+release. To read the script before it runs, download it first:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh
+less install.sh
+sh install.sh
 ```
 
 #### Installation Options
@@ -62,9 +72,25 @@ curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh
 curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh -s -- --force
 ```
 
+### Download with the GitHub CLI
+
+Without the script, for example in CI, the [GitHub CLI](https://cli.github.com/) downloads the
+latest release and `sha256sum` checks the archive against the release's `checksums.txt` (pick the
+archive for your platform):
+
+```bash
+gh release download --repo rios0rios0/autobump --pattern 'autobump-*-linux-amd64.tar.gz' --pattern checksums.txt
+sha256sum --check --ignore-missing checksums.txt
+tar -xzf autobump-*-linux-amd64.tar.gz autobump
+```
+
+`gh` authenticates its requests, so they do not share the GitHub API's anonymous limit of 60
+requests an hour per address; in GitHub Actions, give the step `GH_TOKEN: ${{ github.token }}`.
+
 ### Download Pre-built Binaries
 
-Download pre-built binaries from the [releases page](https://github.com/rios0rios0/autobump/releases).
+Download pre-built binaries from the [releases page](https://github.com/rios0rios0/autobump/releases),
+and check each archive against the `checksums.txt` of its release before running it.
 
 ## Configuration
 

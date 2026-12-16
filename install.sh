@@ -6,6 +6,10 @@
 # Automatically detects your operating system and architecture. On Windows it
 # runs from Git Bash, MSYS2 or Cygwin, and needs unzip.
 #
+# It finds the latest release on github.com instead of the GitHub REST API, so it
+# needs no token, and it installs the archive only when its SHA-256 matches the
+# checksums.txt published with the release.
+#
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
 #   wget -qO- https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
@@ -32,6 +36,8 @@ REPO_NAME="autobump"
 BINARY_NAME="autobump"
 # The file the binary is installed as, which main() sets per platform.
 BINARY_FILE="$BINARY_NAME"
+# The file every release publishes with the SHA-256 of each of its archives.
+CHECKSUMS_FILE="checksums.txt"
 
 # Defaults
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
@@ -40,9 +46,11 @@ VERSION="${AUTOBUMP_VERSION:-latest}"
 FORCE="${AUTOBUMP_FORCE:-false}"
 DRY_RUN="${AUTOBUMP_DRY_RUN:-false}"
 
-# GitHub API
-GITHUB_API_BASE="https://api.github.com"
+# Releases on github.com. The script never calls the REST API at api.github.com:
+# its unauthenticated limit of 60 requests an hour is shared by every machine
+# behind one address, such as the jobs of a CI runner pool, and runs out.
 GITHUB_RELEASE_BASE="https://github.com"
+RELEASES_URL="${GITHUB_RELEASE_BASE}/${REPO_OWNER}/${REPO_NAME}/releases"
 
 # Colors
 RED='\033[0;31m'
@@ -84,6 +92,9 @@ EXAMPLES:
     $0 --install-dir /usr/local/bin
     $0 --dry-run
     $0 --force
+
+The archive is installed only when its SHA-256 matches the ${CHECKSUMS_FILE}
+published with the release.
 
 EOF
 }
@@ -148,6 +159,30 @@ check_download_tool() {
     fi
 }
 
+# Ensure a SHA-256 tool is available: sha256sum on Linux and Git Bash, shasum on
+# macOS, openssl elsewhere. Nothing is installed without verifying it first.
+check_hash_tool() {
+    if command_exists sha256sum; then
+        HASH_CMD="sha256sum"
+    elif command_exists shasum; then
+        HASH_CMD="shasum"
+    elif command_exists openssl; then
+        HASH_CMD="openssl"
+    else
+        error "Neither sha256sum, shasum nor openssl is available to verify the download. Please install one of them."
+        exit 1
+    fi
+}
+
+# Print the SHA-256 of a file in lowercase hex
+sha256_of() {
+    case "$HASH_CMD" in
+        sha256sum) sha256sum "$1" | cut -d' ' -f1 ;;
+        shasum)    shasum -a 256 "$1" | cut -d' ' -f1 ;;
+        openssl)   openssl dgst -sha256 "$1" | awk '{ print $NF }' ;;
+    esac
+}
+
 # Download a URL to a local file
 download_file() {
     url="$1"; output="$2"
@@ -158,14 +193,26 @@ download_file() {
     fi
 }
 
-# Resolve the tag name for the latest release
+# Download a github.com page as the JSON document it serves when asked for one
+download_json() {
+    url="$1"; output="$2"
+    if [ "$DOWNLOAD_CMD" = "curl" ]; then
+        curl -fsSL -H 'Accept: application/json' -o "$output" "$url"
+    else
+        wget -q --header='Accept: application/json' -O "$output" "$url"
+    fi
+}
+
+# Resolve the tag name for the latest release. Asked for JSON, the latest
+# release's page on github.com answers with a small document naming its tag.
 get_latest_tag() {
-    api_url="${GITHUB_API_BASE}/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
+    latest_url="${RELEASES_URL}/latest"
     tmp=$(mktemp)
 
-    if ! download_file "$api_url" "$tmp"; then
+    if ! download_json "$latest_url" "$tmp"; then
         rm -f "$tmp"
-        error "Failed to fetch latest release from GitHub API"
+        error "Failed to fetch the latest release from ${latest_url}"
+        error "Use --version to install a specific release"
         exit 1
     fi
 
@@ -173,22 +220,29 @@ get_latest_tag() {
     rm -f "$tmp"
 
     if [ -z "$tag" ]; then
-        error "Could not parse release tag from GitHub API response"
+        error "Could not parse the release tag from ${latest_url}"
+        error "Use --version to install a specific release"
         exit 1
     fi
     echo "$tag"
 }
 
-# Build the download URL for a given version, OS, and architecture.
+# The archive for a given version, OS, and architecture.
 # GoReleaser naming: {project}-{version}-{os}-{arch}.tar.gz (.zip on Windows)
-build_download_url() {
+asset_name() {
     tag="$1"; os="$2"; arch="$3"
     ver=$(echo "$tag" | sed 's/^v//')
 
     ext="tar.gz"
     [ "$os" = "windows" ] && ext="zip"
 
-    echo "${GITHUB_RELEASE_BASE}/${REPO_OWNER}/${REPO_NAME}/releases/download/${tag}/${BINARY_NAME}-${ver}-${os}-${arch}.${ext}"
+    echo "${BINARY_NAME}-${ver}-${os}-${arch}.${ext}"
+}
+
+# The download URL of a file published with a release
+release_file_url() {
+    tag="$1"; file="$2"
+    echo "${RELEASES_URL}/download/${tag}/${file}"
 }
 
 # Check if the binary is already installed
@@ -204,12 +258,50 @@ check_existing_installation() {
     return 0
 }
 
+# Remove the temporary files of an installation
+cleanup() {
+    rm -f "$tmp_archive" "$tmp_checksums"
+    rm -rf "$tmp_dir"
+}
+
+# Verify the downloaded archive against the SHA-256 its release publishes for it.
+# Both come from the same release, so this rejects a corrupted or truncated
+# download, not a release whose files were all replaced.
+verify_checksum() {
+    archive="$1"; asset="$2"; checksums_url="$3"; tag="$4"
+
+    info "Verifying the SHA-256 checksum..."
+    if ! download_file "$checksums_url" "$tmp_checksums"; then
+        cleanup
+        error "Failed to download ${checksums_url}"
+        error "Release ${tag} may predate ${CHECKSUMS_FILE}; install a newer release, which can be verified"
+        exit 1
+    fi
+
+    expected=$(awk -v file="$asset" '$2 == file { print $1 }' "$tmp_checksums")
+    if [ -z "$expected" ]; then
+        cleanup
+        error "${CHECKSUMS_FILE} of release ${tag} has no checksum for ${asset}"
+        exit 1
+    fi
+
+    actual=$(sha256_of "$archive")
+    if [ "$actual" != "$expected" ]; then
+        cleanup
+        error "Checksum mismatch for ${asset}: expected ${expected}, got ${actual:-nothing}"
+        error "Nothing was installed"
+        exit 1
+    fi
+    success "Checksum verified (SHA-256 ${actual})"
+}
+
 # Main installation logic
 install_binary() {
-    download_url="$1"; os="$2"; tag="$3"
+    download_url="$1"; os="$2"; tag="$3"; asset="$4"; checksums_url="$5"
 
     if [ "$DRY_RUN" = "true" ]; then
         info "[DRY RUN] Would download: $download_url"
+        info "[DRY RUN] Would verify it against: $checksums_url"
         info "[DRY RUN] Would install to: ${INSTALL_DIR}/${BINARY_FILE}"
         return 0
     fi
@@ -222,20 +314,23 @@ install_binary() {
 
     # Prepare temp workspace
     tmp_archive=$(mktemp)
+    tmp_checksums=$(mktemp)
     tmp_dir=$(mktemp -d)
 
     info "Downloading ${BINARY_NAME} ${tag}..."
     if ! download_file "$download_url" "$tmp_archive"; then
-        rm -f "$tmp_archive"; rm -rf "$tmp_dir"
+        cleanup
         error "Failed to download archive from: $download_url"
         exit 1
     fi
 
     if [ ! -s "$tmp_archive" ]; then
-        rm -f "$tmp_archive"; rm -rf "$tmp_dir"
+        cleanup
         error "Downloaded file is empty"
         exit 1
     fi
+
+    verify_checksum "$tmp_archive" "$asset" "$checksums_url" "$tag"
 
     # Extract archive
     info "Extracting archive..."
@@ -249,7 +344,7 @@ install_binary() {
     src_binary="${tmp_dir}/${BINARY_FILE}"
 
     if [ ! -f "$src_binary" ]; then
-        rm -f "$tmp_archive"; rm -rf "$tmp_dir"
+        cleanup
         error "Binary '${BINARY_FILE}' not found inside the archive"
         exit 1
     fi
@@ -259,9 +354,7 @@ install_binary() {
     mv "$src_binary" "${INSTALL_DIR}/${BINARY_FILE}"
     chmod +x "${INSTALL_DIR}/${BINARY_FILE}"
 
-    # Cleanup
-    rm -f "$tmp_archive"
-    rm -rf "$tmp_dir"
+    cleanup
 
     success "${BINARY_NAME} has been installed to ${INSTALL_DIR}/${BINARY_FILE}"
 }
@@ -301,6 +394,7 @@ main() {
 
     parse_args "$@"
     check_download_tool
+    check_hash_tool
 
     os=$(detect_os)
     arch=$(detect_arch)
@@ -318,11 +412,13 @@ main() {
     fi
     info "Version: ${tag}"
 
-    download_url=$(build_download_url "$tag" "$os" "$arch")
+    asset=$(asset_name "$tag" "$os" "$arch")
+    download_url=$(release_file_url "$tag" "$asset")
+    checksums_url=$(release_file_url "$tag" "$CHECKSUMS_FILE")
 
     check_existing_installation || exit 0
 
-    install_binary "$download_url" "$os" "$tag"
+    install_binary "$download_url" "$os" "$tag" "$asset" "$checksums_url"
     verify_installation "$os"
 
     info ""
