@@ -22,6 +22,23 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-17
+
+### Added
+
+- added a build provenance check to `install.sh`: when the GitHub CLI (`2.51.0` or later) holds a token for GitHub, `gh attestation verify` must prove that the shared Go binary workflow of `rios0rios0/pipelines` built the archive from this repository on a GitHub-hosted runner, or nothing is installed; `--attestation` (or `AUTOBUMP_ATTESTATION`) is `auto` by default, which warns and relies on the checksum alone when `gh` is missing, too old or holds no token, and for a release before `3.7.0` named with `--version`, while `require` fails in those cases and `skip` turns the check off
+- added the build provenance check to `self-update`: from `3.8.0` on, `autobump self-update` installs a release only once `gh attestation verify` proves that the Go binary workflow of `rios0rios0/pipelines` built it, from the `attestation.jsonl` of the release with no token, or through the GitHub API when `gh` holds one; `AUTOBUMP_ATTESTATION` sets what happens when `gh` cannot verify it, as it does for `install.sh`
+- added the release's `attestation.jsonl` to the build provenance check of `install.sh`: `gh attestation verify --bundle` reads the attestation from the file the release publishes beside its archives, so the check needs no token and sends no request to the GitHub API. A release published without that file is still verified through the API when `gh` holds a token, and otherwise warned about (`auto`) or refused (`require`)
+
+### Changed
+
+- changed the Go module `github.com/rios0rios0/cliforge` from `v0.5.6` to `v0.6.0`
+- changed the Go modules `github.com/go-git/go-git/v5` from `v5.19.4` to `v5.19.5` and `gitlab.com/gitlab-org/api/client-go/v3` from `v3.68.0` to `v3.69.0`
+
+### Security
+
+- stopped `install.sh` from installing a release of `3.8.0` or later on its checksum alone when its `attestation.jsonl` could not be downloaded and `gh` held no token: every such release publishes the file, so attestation mode `auto` now refuses it as `require` does, and the error names `gh auth login` and `GH_TOKEN`, which let `gh` verify the archive through the GitHub API instead
+
 ## [3.7.0] - 2026-12-16
 
 ### Added

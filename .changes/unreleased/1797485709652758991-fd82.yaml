@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added the release''s `attestation.jsonl` to the build provenance check of `install.sh`: `gh attestation verify --bundle` reads the attestation from the file the release publishes beside its archives, so the check needs no token and sends no request to the GitHub API. A release published without that file is still verified through the API when `gh` holds a token, and otherwise warned about (`auto`) or refused (`require`)'
-time: '2026-12-17T05:35:09.652703579Z'
