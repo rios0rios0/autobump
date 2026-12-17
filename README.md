@@ -106,6 +106,19 @@ archive:
 - `require` fails in each of those cases instead, before downloading the archive.
 - `skip` never verifies the attestation.
 
+#### Self-Update
+
+From `3.8.0` on, `autobump self-update` verifies the release it installs as the script does. It
+checks the archive's SHA-256 against the release's `checksums.txt` and the digest GitHub reports,
+and then has `gh attestation verify` prove its build provenance: from the release's
+`attestation.jsonl` with no token, or through the API when `gh` holds one. `AUTOBUMP_ATTESTATION`
+sets what happens when `gh` cannot verify the archive, with the values `--attestation` takes
+above: `auto` warns and relies on the digests alone when `gh` is missing or older than `2.51.0`,
+`require` refuses, and `skip` never verifies. A release from `3.8.0` on whose
+`attestation.jsonl` cannot be downloaded is refused when `gh` holds no token, in `auto` too. An
+archive `gh` does not verify is never installed, and every refusal leaves the running binary
+untouched.
+
 ### Download with the GitHub CLI
 
 Without the script, for example in CI, the [GitHub CLI](https://cli.github.com/) downloads the

@@ -20,7 +20,8 @@ func RegisterProviders(container *dig.Container) error {
 	}
 	// Provide the self-update runner (infrastructure adapter) before commands registration
 	if err := container.Provide(func() commands.SelfUpdateRunnerFunc {
-		cmd := selfupdate.NewCommand("rios0rios0", "autobump", "autobump", commands.AutobumpVersion)
+		cmd := selfupdate.NewCommand("rios0rios0", "autobump", "autobump", commands.AutobumpVersion).
+			WithAttestation(selfUpdateAttestation())
 		return cmd.Execute
 	}); err != nil {
 		return err

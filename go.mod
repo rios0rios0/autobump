@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/go-git/go-git/v5 v5.19.5
-	github.com/rios0rios0/cliforge v0.5.6
+	github.com/rios0rios0/cliforge v0.6.0
 	github.com/rios0rios0/gitforge/v4 v4.9.4
 	github.com/rios0rios0/langforge v1.1.16
 	github.com/rios0rios0/testkit v0.3.11

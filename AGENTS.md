@@ -79,7 +79,7 @@ Dependencies always point inward: infrastructure → domain, never the reverse.
 | `autobump .` or `autobump <path>` | `RootController`  | Process a single repository (the `local` subcommand is a hidden deprecated alias) |
 | `autobump run`                   | `RunController`        | Process repos from config (auto-detects batch vs discover) |
 | `autobump version`               | `VersionController`    | Print the build-time version                               |
-| `autobump self-update`           | `SelfUpdateController` | Download and install the latest release from GitHub         |
+| `autobump self-update`           | `SelfUpdateController` | Download and install the latest release from GitHub, verified by its checksums and, with `gh`, its build provenance (`selfUpdateAttestation`, `AUTOBUMP_ATTESTATION`) |
 
 The `run` command auto-detects the mode: if the config has a `providers` section, it discovers repos via APIs; if it has a `projects` section, it iterates the static list. Both can run together.
 
