@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'stopped `install.sh` from installing a release of `3.8.0` or later on its checksum alone when its `attestation.jsonl` could not be downloaded and `gh` held no token: every such release publishes the file, so attestation mode `auto` now refuses it as `require` does, and the error names `gh auth login` and `GH_TOKEN`, which let `gh` verify the archive through the GitHub API instead'
+time: '2026-12-17T18:01:30.156291126Z'
