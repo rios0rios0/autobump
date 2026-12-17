@@ -8,7 +8,10 @@
 #
 # It finds the latest release on github.com instead of the GitHub REST API, so it
 # needs no token, and it installs the archive only when its SHA-256 matches the
-# checksums.txt published with the release.
+# checksums.txt published with the release. When the GitHub CLI (gh 2.51.0 or
+# later) holds a token for github.com, it also verifies the archive's build
+# provenance with gh attestation verify: that the shared Go binary workflow of
+# rios0rios0/pipelines built it from this repository on a GitHub-hosted runner.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
@@ -20,12 +23,14 @@
 #   --install-dir DIR   Custom installation directory (default: ~/.local/bin)
 #   --force             Force reinstallation
 #   --dry-run           Show what would be done without installing
+#   --attestation MODE  Build provenance check: auto, require or skip (default: auto)
 #
 # Environment variables:
 #   AUTOBUMP_INSTALL_DIR   Installation directory (default: ~/.local/bin)
 #   AUTOBUMP_VERSION       Specific version to install (default: latest)
 #   AUTOBUMP_FORCE         Force installation (true/false, default: false)
 #   AUTOBUMP_DRY_RUN       Dry run mode (true/false, default: false)
+#   AUTOBUMP_ATTESTATION   Build provenance check (auto/require/skip, default: auto)
 #
 
 set -e
@@ -38,6 +43,11 @@ BINARY_NAME="autobump"
 BINARY_FILE="$BINARY_NAME"
 # The file every release publishes with the SHA-256 of each of its archives.
 CHECKSUMS_FILE="checksums.txt"
+# The shared workflow that builds every release from ATTESTED_SINCE on, and attests
+# the build provenance of each of its archives with a GitHub artifact attestation.
+SIGNER_WORKFLOW="rios0rios0/pipelines/.github/workflows/go-binary.yaml"
+# The first release whose archives carry an attestation.
+ATTESTED_SINCE="3.7.0"
 
 # Defaults
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
@@ -45,10 +55,14 @@ INSTALL_DIR="${AUTOBUMP_INSTALL_DIR:-$DEFAULT_INSTALL_DIR}"
 VERSION="${AUTOBUMP_VERSION:-latest}"
 FORCE="${AUTOBUMP_FORCE:-false}"
 DRY_RUN="${AUTOBUMP_DRY_RUN:-false}"
+ATTESTATION="${AUTOBUMP_ATTESTATION:-auto}"
+# Whether the build provenance of the archive is verified, which plan_attestation decides
+VERIFY_ATTESTATION="false"
 
-# Releases on github.com. The script never calls the REST API at api.github.com:
-# its unauthenticated limit of 60 requests an hour is shared by every machine
-# behind one address, such as the jobs of a CI runner pool, and runs out.
+# Releases on github.com. The script never calls the REST API at api.github.com
+# anonymously: its unauthenticated limit of 60 requests an hour is shared by every
+# machine behind one address, such as the jobs of a CI runner pool, and runs out.
+# Only gh calls it, to verify the build provenance, and only with a token.
 GITHUB_RELEASE_BASE="https://github.com"
 RELEASES_URL="${GITHUB_RELEASE_BASE}/${REPO_OWNER}/${REPO_NAME}/releases"
 
@@ -79,12 +93,14 @@ OPTIONS:
     --install-dir DIR   Custom installation directory (default: ~/.local/bin)
     --force             Force reinstallation
     --dry-run           Show what would be done without installing
+    --attestation MODE  Build provenance check: auto (default), require or skip
 
 ENVIRONMENT VARIABLES:
     AUTOBUMP_INSTALL_DIR   Installation directory
     AUTOBUMP_VERSION       Specific version to install (default: latest)
     AUTOBUMP_FORCE         Force installation (true/false)
     AUTOBUMP_DRY_RUN       Dry run mode (true/false)
+    AUTOBUMP_ATTESTATION   Build provenance check (auto/require/skip)
 
 EXAMPLES:
     $0
@@ -92,9 +108,19 @@ EXAMPLES:
     $0 --install-dir /usr/local/bin
     $0 --dry-run
     $0 --force
+    $0 --attestation require
 
 The archive is installed only when its SHA-256 matches the ${CHECKSUMS_FILE}
-published with the release.
+published with the release. When the GitHub CLI (gh 2.51.0 or later) holds a
+token for github.com, from gh auth login or GH_TOKEN, gh attestation verify
+also checks its build provenance: that it was built from ${REPO_OWNER}/${REPO_NAME},
+on a GitHub-hosted runner, by the shared workflow
+${SIGNER_WORKFLOW}. The modes:
+
+    auto     verify when gh can; otherwise, and for a release older than
+             ${ATTESTED_SINCE} named with --version, warn and rely on the checksum
+    require  fail wherever auto would rely on the checksum alone
+    skip     never verify the build provenance
 
 EOF
 }
@@ -108,6 +134,7 @@ parse_args() {
             --force)     FORCE="true"; shift ;;
             --dry-run)   DRY_RUN="true"; shift ;;
             --install-dir) [ -z "$2" ] && { error "Install directory argument required"; exit 1; }; INSTALL_DIR="$2"; shift 2 ;;
+            --attestation) [ -z "$2" ] && { error "Attestation mode argument required (auto, require or skip)"; exit 1; }; ATTESTATION="$2"; shift 2 ;;
             *)           error "Unknown option: $1"; error "Use --help to see available options"; exit 1 ;;
         esac
     done
@@ -172,6 +199,15 @@ check_hash_tool() {
         error "Neither sha256sum, shasum nor openssl is available to verify the download. Please install one of them."
         exit 1
     fi
+}
+
+# Ensure the build provenance mode is one this script knows, before anything is
+# downloaded
+check_attestation_mode() {
+    case "$ATTESTATION" in
+        auto|require|skip) ;;
+        *)  error "Unknown attestation mode: ${ATTESTATION}. Use auto, require or skip."; exit 1 ;;
+    esac
 }
 
 # Print the SHA-256 of a file in lowercase hex, or nothing, which no checksum matches
@@ -262,7 +298,7 @@ check_existing_installation() {
 
 # Remove the temporary files of an installation
 cleanup() {
-    rm -f "$tmp_archive" "$tmp_checksums"
+    rm -f "$tmp_archive" "$tmp_checksums" "$tmp_attestation"
     rm -rf "$tmp_dir"
 }
 
@@ -297,6 +333,100 @@ verify_checksum() {
     success "Checksum verified (SHA-256 ${actual})"
 }
 
+# Succeed when version $1 is version $2 or a later one, comparing MAJOR.MINOR.PATCH
+# numerically
+version_at_least() {
+    awk -v have="$1" -v want="$2" 'BEGIN {
+        split(have, h, "."); split(want, w, ".")
+        for (i = 1; i <= 3; i++) {
+            if (h[i] + 0 > w[i] + 0) exit 0
+            if (h[i] + 0 < w[i] + 0) exit 1
+        }
+        exit 0
+    }'
+}
+
+# The version of the installed gh, or "unknown"
+gh_version() {
+    gh_ver=$(gh --version </dev/null 2>/dev/null | awk 'NR == 1 { print $3 }')
+    echo "${gh_ver:-unknown}"
+}
+
+# Succeed when gh has gh attestation verify with every flag this script passes it,
+# as gh 2.51.0 and later do
+gh_can_verify() {
+    gh_usage=$(gh attestation verify --help </dev/null 2>/dev/null) || return 1
+    case "$gh_usage" in *--signer-workflow*) ;; *) return 1 ;; esac
+    case "$gh_usage" in *--deny-self-hosted-runners*) ;; *) return 1 ;; esac
+}
+
+# Succeed when gh holds a token for github.com, from GH_TOKEN, GITHUB_TOKEN or a
+# login; gh answers from its own configuration. Without a token gh would still
+# verify, but through the API's anonymous limit, which this script never draws on.
+gh_has_token() {
+    gh auth token --hostname github.com </dev/null >/dev/null 2>&1
+}
+
+# Decide, before anything is downloaded, whether the build provenance of the
+# archive is verified, and set VERIFY_ATTESTATION. A release older than
+# ATTESTED_SINCE has no attestation to verify, but only one named with --version
+# is let through on its checksum: were the latest release let through too,
+# marking an old release as the latest would turn the check off.
+plan_attestation() {
+    tag="$1"; named="$2"
+    VERIFY_ATTESTATION="false"
+
+    if [ "$ATTESTATION" = "skip" ]; then
+        warn "Not verifying the build provenance (attestation mode skip): the checksum is the only check"
+        return 0
+    fi
+
+    reason=""
+    if [ "$named" = "true" ] && ! version_at_least "$tag" "$ATTESTED_SINCE"; then
+        reason="release ${tag} predates the build provenance attestations, which start at ${ATTESTED_SINCE}"
+    elif ! command_exists gh; then
+        reason="the GitHub CLI (gh) is not installed"
+    elif ! gh_can_verify; then
+        reason="gh $(gh_version) cannot verify it, gh 2.51.0 or later can"
+    elif ! gh_has_token; then
+        reason="gh holds no token for github.com: run gh auth login, or set GH_TOKEN"
+    fi
+
+    if [ -z "$reason" ]; then
+        VERIFY_ATTESTATION="true"
+        return 0
+    fi
+    if [ "$ATTESTATION" = "require" ]; then
+        error "Cannot verify the build provenance, which attestation mode require needs: ${reason}"
+        exit 1
+    fi
+    warn "Not verifying the build provenance: ${reason}. The checksum is the only check."
+}
+
+# Verify that the archive is what the shared Go binary workflow built from this
+# repository on a GitHub-hosted runner: gh finds the attestation GitHub keeps for
+# the archive's SHA-256, and checks its signature and the identity that signed it.
+# gh's own output is shown only when the check fails.
+verify_attestation() {
+    archive="$1"; asset="$2"
+
+    info "Verifying the build provenance..."
+    if GH_HOST="github.com" gh attestation verify "$archive" \
+        --repo "${REPO_OWNER}/${REPO_NAME}" \
+        --signer-workflow "$SIGNER_WORKFLOW" \
+        --deny-self-hosted-runners </dev/null >"$tmp_attestation" 2>&1; then
+        success "Build provenance verified: ${SIGNER_WORKFLOW} built ${asset} from ${REPO_OWNER}/${REPO_NAME}"
+        return 0
+    fi
+
+    error "The build provenance of ${asset} could not be verified:"
+    sed '/^[[:space:]]*$/d; s/^/    /' "$tmp_attestation" >&2
+    cleanup
+    error "Nothing was installed"
+    error "If gh could not reach GitHub, run the script again. --attestation skip installs on the checksum alone, which a replaced release passes too."
+    exit 1
+}
+
 # Main installation logic
 install_binary() {
     download_url="$1"; os="$2"; tag="$3"; asset="$4"; checksums_url="$5"
@@ -304,6 +434,9 @@ install_binary() {
     if [ "$DRY_RUN" = "true" ]; then
         info "[DRY RUN] Would download: $download_url"
         info "[DRY RUN] Would verify it against: $checksums_url"
+        if [ "$VERIFY_ATTESTATION" = "true" ]; then
+            info "[DRY RUN] Would verify that ${SIGNER_WORKFLOW} built it from ${REPO_OWNER}/${REPO_NAME}"
+        fi
         info "[DRY RUN] Would install to: ${INSTALL_DIR}/${BINARY_FILE}"
         return 0
     fi
@@ -317,6 +450,7 @@ install_binary() {
     # Prepare temp workspace
     tmp_archive=$(mktemp)
     tmp_checksums=$(mktemp)
+    tmp_attestation=$(mktemp)
     tmp_dir=$(mktemp -d)
 
     info "Downloading ${BINARY_NAME} ${tag}..."
@@ -333,6 +467,9 @@ install_binary() {
     fi
 
     verify_checksum "$tmp_archive" "$asset" "$checksums_url" "$tag"
+    if [ "$VERIFY_ATTESTATION" = "true" ]; then
+        verify_attestation "$tmp_archive" "$asset"
+    fi
 
     # Extract archive
     info "Extracting archive..."
@@ -395,6 +532,7 @@ main() {
     info "========================="
 
     parse_args "$@"
+    check_attestation_mode
     check_download_tool
     check_hash_tool
 
@@ -405,7 +543,9 @@ main() {
 
     # Resolve version
     tag="$VERSION"
+    named="true"
     if [ "$tag" = "latest" ]; then
+        named="false"
         info "Fetching latest release..."
         tag=$(get_latest_tag)
     else
@@ -420,6 +560,7 @@ main() {
 
     check_existing_installation || exit 0
 
+    plan_attestation "$tag" "$named"
     install_binary "$download_url" "$os" "$tag" "$asset" "$checksums_url"
     verify_installation "$os"
 

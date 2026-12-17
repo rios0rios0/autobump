@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added a build provenance check to `install.sh`: when the GitHub CLI (`2.51.0` or later) holds a token for GitHub, `gh attestation verify` must prove that the shared Go binary workflow of `rios0rios0/pipelines` built the archive from this repository on a GitHub-hosted runner, or nothing is installed; `--attestation` (or `AUTOBUMP_ATTESTATION`) is `auto` by default, which warns and relies on the checksum alone when `gh` is missing, too old or holds no token, and for a release before `3.7.0` named with `--version`, while `require` fails in those cases and `skip` turns the check off'
+time: '2026-12-16T22:56:53.798484417Z'

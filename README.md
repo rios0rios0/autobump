@@ -48,7 +48,8 @@ wget -qO- https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh 
 
 The script finds the latest release on github.com instead of the GitHub API, so it needs no token,
 and it installs the archive only when its SHA-256 matches the `checksums.txt` published with the
-release. To read the script before it runs, download it first:
+release. When the GitHub CLI holds a token, it also verifies the archive's build provenance (see
+[Build Provenance](#build-provenance)). To read the script before it runs, download it first:
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh
@@ -70,17 +71,43 @@ curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh
 
 # Force reinstallation
 curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh -s -- --force
+
+# Install only when the build provenance is verified too
+curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh -s -- --attestation require
 ```
+
+#### Build Provenance
+
+From `3.7.0` on, every release archive carries a GitHub artifact attestation, signed by the
+shared Go binary workflow of [rios0rios0/pipelines](https://github.com/rios0rios0/pipelines)
+that built it. When the [GitHub CLI](https://cli.github.com/) (`2.51.0` or later) holds a token
+for github.com, from `gh auth login` or `GH_TOKEN`, the script runs `gh attestation verify` on the
+archive after the checksum, and installs nothing unless it proves that this workflow built the
+archive from `rios0rios0/autobump` on a GitHub-hosted runner. `--attestation` (or
+`AUTOBUMP_ATTESTATION`) sets what happens when the script cannot verify it:
+
+- `auto` (the default) warns and relies on the checksum alone when `gh` is missing, older than
+  `2.51.0` or holds no token, and for a release older than `3.7.0` named with `--version`. The
+  latest release is never let off for its age, so marking an old release as the latest cannot
+  turn the check off.
+- `require` fails in each of those cases instead, before downloading anything.
+- `skip` never verifies the attestation.
+
+Without a token `gh` would still verify, but through the GitHub API's anonymous limit of 60
+requests an hour per address, which the jobs of a CI runner pool share; the script never runs it
+without one. In GitHub Actions, give the step `GH_TOKEN: ${{ github.token }}`.
 
 ### Download with the GitHub CLI
 
 Without the script, for example in CI, the [GitHub CLI](https://cli.github.com/) downloads the
-latest release and `sha256sum` checks the archive against the release's `checksums.txt` (pick the
-archive for your platform):
+latest release, `sha256sum` checks the archive against the release's `checksums.txt`, and
+`gh attestation verify` checks its build provenance (pick the archive for your platform):
 
 ```bash
 gh release download --repo rios0rios0/autobump --pattern 'autobump-*-linux-amd64.tar.gz' --pattern checksums.txt
 sha256sum --check --ignore-missing checksums.txt
+gh attestation verify autobump-*-linux-amd64.tar.gz --repo rios0rios0/autobump \
+  --signer-workflow rios0rios0/pipelines/.github/workflows/go-binary.yaml --deny-self-hosted-runners
 tar -xzf autobump-*-linux-amd64.tar.gz autobump
 ```
 
@@ -90,7 +117,8 @@ requests an hour per address; in GitHub Actions, give the step `GH_TOKEN: ${{ gi
 ### Download Pre-built Binaries
 
 Download pre-built binaries from the [releases page](https://github.com/rios0rios0/autobump/releases),
-and check each archive against the `checksums.txt` of its release before running it.
+and before running one, check its archive against the `checksums.txt` of its release and, from
+`3.7.0` on, its build provenance with `gh attestation verify`, as above.
 
 ## Configuration
 
