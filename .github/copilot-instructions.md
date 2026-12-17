@@ -179,7 +179,7 @@ autobump/
 | `autobump batch` | **Deprecated**: hidden alias for `run` (shows deprecation warning) |
 | `autobump discover` | **Deprecated**: hidden alias for `run` (shows deprecation warning) |
 | `autobump version` | Prints the build-time version |
-| `autobump self-update` | Downloads and installs the latest release from GitHub |
+| `autobump self-update` | Downloads and installs the latest release from GitHub, once its checksums match and `gh attestation verify` proves its build provenance (`AUTOBUMP_ATTESTATION`) |
 
 ### CLI Flags
 
