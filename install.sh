@@ -15,7 +15,8 @@
 # attestation from the attestation.jsonl published with the release, with no
 # token. For a release published without that file, gh fetches the attestation
 # from the GitHub API, which the script lets it do only with a token for
-# github.com.
+# github.com. Every release from BUNDLED_SINCE on publishes the file: one whose
+# file cannot be downloaded is installed only when gh holds that token.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
@@ -56,6 +57,11 @@ ATTESTED_SINCE="3.7.0"
 # bundle gh verifies them with, with no token and no request to the GitHub API.
 # Releases published before the shared workflow attached it carry none.
 BUNDLE_FILE="attestation.jsonl"
+# The first release that publishes it. When the file of a release from this one on
+# cannot be downloaded and gh holds no token to fetch the attestation from the API,
+# nothing is installed: a release that should carry its attestation and does not
+# is never let through on its checksum alone.
+BUNDLED_SINCE="3.8.0"
 
 # Defaults
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
@@ -140,7 +146,9 @@ workflow ${SIGNER_WORKFLOW}.
 gh reads the attestation from the ${BUNDLE_FILE} published with the
 release, with no token. For a release published without one, gh fetches it
 from the GitHub API, which needs a token for github.com: gh auth login, or
-GH_TOKEN. The modes:
+GH_TOKEN. Every release from ${BUNDLED_SINCE} on publishes ${BUNDLE_FILE}:
+without a token, one whose file cannot be downloaded is not installed, in
+auto as in require. The modes:
 
     auto     verify when gh can; otherwise, and for a release older than
              ${ATTESTED_SINCE} named with --version, warn and rely on the checksum
@@ -362,9 +370,10 @@ verify_checksum() {
 }
 
 # Succeed when version $1 is version $2 or a later one, comparing MAJOR.MINOR.PATCH
-# numerically
+# numerically. A leading "v" is ignored, so a tag named v1.2.3 is no older than 1.2.3.
 version_at_least() {
     awk -v have="$1" -v want="$2" 'BEGIN {
+        sub(/^v/, "", have); sub(/^v/, "", want)
         split(have, h, "."); split(want, w, ".")
         for (i = 1; i <= 3; i++) {
             if (h[i] + 0 > w[i] + 0) exit 0
@@ -438,7 +447,9 @@ plan_attestation() {
 # Decide, before the archive is downloaded, where gh reads its attestation from,
 # and set ATTESTATION_SOURCE: the release's own attestation.jsonl, which needs no
 # token and no request to the GitHub API, or, for a release published without
-# one, the API, which the script lets gh call only with a token.
+# one, the API, which the script lets gh call only with a token. A release from
+# BUNDLED_SINCE on whose file cannot be downloaded, met without a token, is
+# refused in attestation mode auto as in require.
 find_attestation() {
     bundle_url="$1"; tag="$2"
     [ "$VERIFY_ATTESTATION" = "true" ] || return 0
@@ -458,6 +469,13 @@ find_attestation() {
         ATTESTATION_SOURCE="api"
         info "No ${BUNDLE_FILE} could be downloaded from release ${tag}, so gh fetches its attestation from the GitHub API"
         return 0
+    fi
+    if version_at_least "$tag" "$BUNDLED_SINCE"; then
+        cleanup
+        error "No ${BUNDLE_FILE} could be downloaded from release ${tag}, though every release from ${BUNDLED_SINCE} on publishes one, and gh holds no token for github.com to fetch its attestation from the API instead, so its build provenance cannot be verified"
+        error "Nothing was installed"
+        error "Run the script again. If the file is still missing, run gh auth login or set GH_TOKEN, and gh verifies the archive through the API. --attestation skip installs on the checksum alone, which a replaced release passes too."
+        exit 1
     fi
     give_up_attestation "no ${BUNDLE_FILE} could be downloaded from release ${tag}, and gh holds no token for github.com to fetch its attestation from the API: run gh auth login, or set GH_TOKEN"
 }
