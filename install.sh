@@ -9,9 +9,13 @@
 # It finds the latest release on github.com instead of the GitHub REST API, so it
 # needs no token, and it installs the archive only when its SHA-256 matches the
 # checksums.txt published with the release. When the GitHub CLI (gh 2.51.0 or
-# later) holds a token for github.com, it also verifies the archive's build
-# provenance with gh attestation verify: that the shared Go binary workflow of
-# rios0rios0/pipelines built it from this repository on a GitHub-hosted runner.
+# later) is installed, it also verifies the archive's build provenance with gh
+# attestation verify: that the shared Go binary workflow of rios0rios0/pipelines
+# built it from this repository on a GitHub-hosted runner. gh reads the
+# attestation from the attestation.jsonl published with the release, with no
+# token. For a release published without that file, gh fetches the attestation
+# from the GitHub API, which the script lets it do only with a token for
+# github.com.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/rios0rios0/autobump/main/install.sh | sh
@@ -48,6 +52,10 @@ CHECKSUMS_FILE="checksums.txt"
 SIGNER_WORKFLOW="rios0rios0/pipelines/.github/workflows/go-binary.yaml"
 # The first release whose archives carry an attestation.
 ATTESTED_SINCE="3.7.0"
+# The file a release publishes its attestation in, beside its archives: the Sigstore
+# bundle gh verifies them with, with no token and no request to the GitHub API.
+# Releases published before the shared workflow attached it carry none.
+BUNDLE_FILE="attestation.jsonl"
 
 # Defaults
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
@@ -56,13 +64,27 @@ VERSION="${AUTOBUMP_VERSION:-latest}"
 FORCE="${AUTOBUMP_FORCE:-false}"
 DRY_RUN="${AUTOBUMP_DRY_RUN:-false}"
 ATTESTATION="${AUTOBUMP_ATTESTATION:-auto}"
-# Whether the build provenance of the archive is verified, which plan_attestation decides
+# Whether the build provenance of the archive is verified, which plan_attestation
+# and find_attestation decide
 VERIFY_ATTESTATION="false"
+# Where gh reads the attestation from, which find_attestation decides: "bundle" for
+# the release's own attestation.jsonl, "api" for the GitHub API
+ATTESTATION_SOURCE=""
+
+# The temporary files of an installation, which cleanup removes. Emptied here, so
+# that none can come from the environment.
+tmp_archive=""
+tmp_checksums=""
+tmp_attestation=""
+tmp_dir=""
+tmp_bundle_dir=""
+tmp_bundle=""
 
 # Releases on github.com. The script never calls the REST API at api.github.com
 # anonymously: its unauthenticated limit of 60 requests an hour is shared by every
 # machine behind one address, such as the jobs of a CI runner pool, and runs out.
-# Only gh calls it, to verify the build provenance, and only with a token.
+# Only gh calls it, to fetch the attestation of a release published without
+# attestation.jsonl, and only with a token.
 GITHUB_RELEASE_BASE="https://github.com"
 RELEASES_URL="${GITHUB_RELEASE_BASE}/${REPO_OWNER}/${REPO_NAME}/releases"
 
@@ -111,11 +133,14 @@ EXAMPLES:
     $0 --attestation require
 
 The archive is installed only when its SHA-256 matches the ${CHECKSUMS_FILE}
-published with the release. When the GitHub CLI (gh 2.51.0 or later) holds a
-token for github.com, from gh auth login or GH_TOKEN, gh attestation verify
-also checks its build provenance: that it was built from ${REPO_OWNER}/${REPO_NAME},
-on a GitHub-hosted runner, by the shared workflow
-${SIGNER_WORKFLOW}. The modes:
+published with the release. When the GitHub CLI (gh 2.51.0 or later) is
+installed, gh attestation verify also checks its build provenance: that it was
+built from ${REPO_OWNER}/${REPO_NAME}, on a GitHub-hosted runner, by the shared
+workflow ${SIGNER_WORKFLOW}.
+gh reads the attestation from the ${BUNDLE_FILE} published with the
+release, with no token. For a release published without one, gh fetches it
+from the GitHub API, which needs a token for github.com: gh auth login, or
+GH_TOKEN. The modes:
 
     auto     verify when gh can; otherwise, and for a release older than
              ${ATTESTED_SINCE} named with --version, warn and rely on the checksum
@@ -296,10 +321,13 @@ check_existing_installation() {
     return 0
 }
 
-# Remove the temporary files of an installation
+# Remove the temporary files of an installation, each one only once it was made
 cleanup() {
-    rm -f "$tmp_archive" "$tmp_checksums" "$tmp_attestation"
-    rm -rf "$tmp_dir"
+    for tmp_file in "$tmp_archive" "$tmp_checksums" "$tmp_attestation" "$tmp_dir" "$tmp_bundle_dir"; do
+        if [ -n "$tmp_file" ]; then
+            rm -rf "$tmp_file"
+        fi
+    done
 }
 
 # Verify the downloaded archive against the SHA-256 its release publishes for it.
@@ -353,18 +381,33 @@ gh_version() {
 }
 
 # Succeed when gh has gh attestation verify with every flag this script passes it,
-# as gh 2.51.0 and later do
+# as gh 2.51.0 and later do. From 2.51.0 on, gh also verifies a --bundle without
+# being logged in.
 gh_can_verify() {
     gh_usage=$(gh attestation verify --help </dev/null 2>/dev/null) || return 1
+    case "$gh_usage" in *--bundle*) ;; *) return 1 ;; esac
     case "$gh_usage" in *--signer-workflow*) ;; *) return 1 ;; esac
     case "$gh_usage" in *--deny-self-hosted-runners*) ;; *) return 1 ;; esac
 }
 
 # Succeed when gh holds a token for github.com, from GH_TOKEN, GITHUB_TOKEN or a
 # login; gh answers from its own configuration. Without a token gh would still
-# verify, but through the API's anonymous limit, which this script never draws on.
+# fetch an attestation from the API, but through its anonymous limit, which this
+# script never draws on.
 gh_has_token() {
     gh auth token --hostname github.com </dev/null >/dev/null 2>&1
+}
+
+# Give up verifying the build provenance, for the reason $1: attestation mode
+# require fails, and auto warns and relies on the checksum
+give_up_attestation() {
+    VERIFY_ATTESTATION="false"
+    if [ "$ATTESTATION" = "require" ]; then
+        cleanup
+        error "Cannot verify the build provenance, which attestation mode require needs: $1"
+        exit 1
+    fi
+    warn "Not verifying the build provenance: $1. The checksum is the only check."
 }
 
 # Decide, before anything is downloaded, whether the build provenance of the
@@ -381,37 +424,61 @@ plan_attestation() {
         return 0
     fi
 
-    reason=""
     if [ "$named" = "true" ] && ! version_at_least "$tag" "$ATTESTED_SINCE"; then
-        reason="release ${tag} predates the build provenance attestations, which start at ${ATTESTED_SINCE}"
+        give_up_attestation "release ${tag} predates the build provenance attestations, which start at ${ATTESTED_SINCE}"
     elif ! command_exists gh; then
-        reason="the GitHub CLI (gh) is not installed"
+        give_up_attestation "the GitHub CLI (gh) is not installed"
     elif ! gh_can_verify; then
-        reason="gh $(gh_version) cannot verify it, gh 2.51.0 or later can"
-    elif ! gh_has_token; then
-        reason="gh holds no token for github.com: run gh auth login, or set GH_TOKEN"
-    fi
-
-    if [ -z "$reason" ]; then
+        give_up_attestation "gh $(gh_version) cannot verify it, gh 2.51.0 or later can"
+    else
         VERIFY_ATTESTATION="true"
+    fi
+}
+
+# Decide, before the archive is downloaded, where gh reads its attestation from,
+# and set ATTESTATION_SOURCE: the release's own attestation.jsonl, which needs no
+# token and no request to the GitHub API, or, for a release published without
+# one, the API, which the script lets gh call only with a token.
+find_attestation() {
+    bundle_url="$1"; tag="$2"
+    [ "$VERIFY_ATTESTATION" = "true" ] || return 0
+
+    # gh tells a bundle file's format by its extension, so it keeps the release's name
+    tmp_bundle_dir=$(mktemp -d)
+    tmp_bundle="${tmp_bundle_dir}/${BUNDLE_FILE}"
+    if download_file "$bundle_url" "$tmp_bundle" 2>/dev/null && [ -s "$tmp_bundle" ]; then
+        ATTESTATION_SOURCE="bundle"
         return 0
     fi
-    if [ "$ATTESTATION" = "require" ]; then
-        error "Cannot verify the build provenance, which attestation mode require needs: ${reason}"
-        exit 1
+    rm -rf "$tmp_bundle_dir"
+    tmp_bundle_dir=""
+    tmp_bundle=""
+
+    if gh_has_token; then
+        ATTESTATION_SOURCE="api"
+        info "No ${BUNDLE_FILE} could be downloaded from release ${tag}, so gh fetches its attestation from the GitHub API"
+        return 0
     fi
-    warn "Not verifying the build provenance: ${reason}. The checksum is the only check."
+    give_up_attestation "no ${BUNDLE_FILE} could be downloaded from release ${tag}, and gh holds no token for github.com to fetch its attestation from the API: run gh auth login, or set GH_TOKEN"
 }
 
 # Verify that the archive is what the shared Go binary workflow built from this
-# repository on a GitHub-hosted runner: gh finds the attestation GitHub keeps for
-# the archive's SHA-256, and checks its signature and the identity that signed it.
-# gh's own output is shown only when the check fails.
+# repository on a GitHub-hosted runner: gh checks the attestation's signature, the
+# identity that signed it and that it names the archive's SHA-256. It reads the
+# attestation from the release's attestation.jsonl, or fetches the one GitHub
+# keeps for that SHA-256 from the API. gh's own output is shown only when the
+# check fails.
 verify_attestation() {
     archive="$1"; asset="$2"
 
-    info "Verifying the build provenance..."
-    if GH_HOST="github.com" gh attestation verify "$archive" \
+    if [ "$ATTESTATION_SOURCE" = "bundle" ]; then
+        info "Verifying the build provenance with the release's ${BUNDLE_FILE}..."
+        set -- --bundle "$tmp_bundle"
+    else
+        info "Verifying the build provenance through the GitHub API..."
+        set --
+    fi
+    if GH_HOST="github.com" gh attestation verify "$archive" "$@" \
         --repo "${REPO_OWNER}/${REPO_NAME}" \
         --signer-workflow "$SIGNER_WORKFLOW" \
         --deny-self-hosted-runners </dev/null >"$tmp_attestation" 2>&1; then
@@ -423,7 +490,7 @@ verify_attestation() {
     sed '/^[[:space:]]*$/d; s/^/    /' "$tmp_attestation" >&2
     cleanup
     error "Nothing was installed"
-    error "If gh could not reach GitHub, run the script again. --attestation skip installs on the checksum alone, which a replaced release passes too."
+    error "If gh could not reach GitHub or Sigstore, run the script again. --attestation skip installs on the checksum alone, which a replaced release passes too."
     exit 1
 }
 
@@ -434,15 +501,19 @@ install_binary() {
     if [ "$DRY_RUN" = "true" ]; then
         info "[DRY RUN] Would download: $download_url"
         info "[DRY RUN] Would verify it against: $checksums_url"
-        if [ "$VERIFY_ATTESTATION" = "true" ]; then
-            info "[DRY RUN] Would verify that ${SIGNER_WORKFLOW} built it from ${REPO_OWNER}/${REPO_NAME}"
+        if [ "$ATTESTATION_SOURCE" = "bundle" ]; then
+            info "[DRY RUN] Would verify that ${SIGNER_WORKFLOW} built it from ${REPO_OWNER}/${REPO_NAME}, with the release's ${BUNDLE_FILE}"
+        elif [ "$ATTESTATION_SOURCE" = "api" ]; then
+            info "[DRY RUN] Would verify that ${SIGNER_WORKFLOW} built it from ${REPO_OWNER}/${REPO_NAME}, through the GitHub API"
         fi
         info "[DRY RUN] Would install to: ${INSTALL_DIR}/${BINARY_FILE}"
+        cleanup
         return 0
     fi
 
     # Windows releases are zip archives, which tar cannot read
     if [ "$os" = "windows" ] && ! command_exists unzip; then
+        cleanup
         error "unzip is required to extract the Windows release; install it, or download the .zip from the releases page"
         exit 1
     fi
@@ -557,10 +628,12 @@ main() {
     asset=$(asset_name "$tag" "$os" "$arch")
     download_url=$(release_file_url "$tag" "$asset")
     checksums_url=$(release_file_url "$tag" "$CHECKSUMS_FILE")
+    bundle_url=$(release_file_url "$tag" "$BUNDLE_FILE")
 
     check_existing_installation || exit 0
 
     plan_attestation "$tag" "$named"
+    find_attestation "$bundle_url" "$tag"
     install_binary "$download_url" "$os" "$tag" "$asset" "$checksums_url"
     verify_installation "$os"
 
