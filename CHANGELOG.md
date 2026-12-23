@@ -22,6 +22,17 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-23
+
+### Added
+
+- added `.github/CODEOWNERS` naming `@rios0rios0` the code owner of every path, so the code-owner review the default branch requires needs the owner's approval
+
+### Changed
+
+- changed the Go module `github.com/rios0rios0/gitforge/v4` from `v4.9.4` to `v4.10.0`
+- changed the Go module `gitlab.com/gitlab-org/api/client-go/v3` from `v3.69.0` to `v3.70.1`
+
 ## [3.8.0] - 2026-12-17
 
 ### Added
