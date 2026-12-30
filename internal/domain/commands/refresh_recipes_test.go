@@ -187,13 +187,16 @@ func TestDetectNodeRecipe(t *testing.T) {
 	}
 }
 
-// writeProjectFiles lays the given files out in a fresh directory and returns it.
+// writeProjectFiles lays the given files, keyed by slash-separated path, out in a fresh
+// directory and returns it.
 func writeProjectFiles(t *testing.T, files map[string]string) string {
 	t.Helper()
 
 	dir := t.TempDir()
 	for name, content := range files {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600))
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		makeDir(t, filepath.Dir(path))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 
 	return dir

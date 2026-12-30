@@ -352,19 +352,20 @@ func generatePRDescription(ctx *RepoContext) string {
 	var sb strings.Builder
 	sb.WriteString("## Summary\n\n")
 	fmt.Fprintf(&sb, "This PR bumps the version to **%s** for project **%s**.\n\n",
-		ctx.ProjectConfig.NewVersion, ctx.ProjectConfig.Name,
+		ctx.ProjectConfig.NewVersion, projectDisplayName(ctx.ProjectConfig),
 	)
 
 	sb.WriteString("### Changes\n\n")
-	changelogFile := ctx.ProjectConfig.ChangelogPath
-	if changelogFile == "" {
-		changelogFile = "CHANGELOG.md"
+	// An error cannot get this far: the release resolved the same path before it changed anything.
+	changelogFile := defaultChlogChangelogPath
+	if changelogPath, err := resolveChangelogPath(ctx); err == nil {
+		changelogFile = projectRelativePath(ctx, changelogPath)
 	}
 	fmt.Fprintf(&sb, "- Updated `%s` with the new version and date\n", changelogFile)
 
 	versionFiles, _ := getVersionFiles(ctx.GlobalConfig, ctx.ProjectConfig)
-	for _, vf := range versionFiles {
-		fmt.Fprintf(&sb, "- Updated version in `%s`\n", filepath.Base(vf.Path))
+	for _, name := range versionFileNames(ctx, versionFiles) {
+		fmt.Fprintf(&sb, "- Updated version in `%s`\n", name)
 	}
 	if change := ctx.GoModulePathChange; change != nil {
 		fmt.Fprintf(&sb, "- Changed the Go module path from `%s` to `%s` in %d file(s)\n",
@@ -386,6 +387,20 @@ func generatePRDescription(ctx *RepoContext) string {
 	sb.WriteString("\n---\n")
 	sb.WriteString("*This PR was automatically created by [AutoBump](https://github.com/rios0rios0/autobump)*\n")
 	return sb.String()
+}
+
+// versionFileNames returns the version files as the pull request names them: by path from the
+// repository root, since every package of a workspace has a manifest of the same base name, and
+// once each, since two version_files entries can match the same file.
+func versionFileNames(ctx *RepoContext, versionFiles []entities.VersionFile) []string {
+	names := make([]string, 0, len(versionFiles))
+	for _, versionFile := range versionFiles {
+		name := projectRelativePath(ctx, versionFile.Path)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func cloneRepoIfNeeded(ctx *RepoContext) (string, error) {
@@ -511,7 +526,7 @@ func ensureInitialChangelogPullRequest(ctx *RepoContext, changelogPath string) {
 		return
 	}
 
-	changelogFile := changelogRelativePath(ctx, changelogPath)
+	changelogFile := projectRelativePath(ctx, changelogPath)
 	if err = openPullRequest(
 		ctx, ctx.Repo, initialChangelogBranch, serviceType,
 		initialChangelogCommitMessage(changelogFile), generateInitialChangelogPRDescription(changelogFile),
@@ -534,14 +549,15 @@ func returnToStartingBranch(ctx *RepoContext) {
 	}
 }
 
-// changelogRelativePath returns the changelog's path relative to the project root, falling
-// back to its base name when the two cannot be related.
-func changelogRelativePath(ctx *RepoContext, changelogPath string) string {
-	relative, err := filepath.Rel(ctx.ProjectConfig.Path, changelogPath)
+// projectRelativePath returns a file's path relative to the project root, falling back to its
+// base name when the two cannot be related. It is written with forward slashes, as git and the
+// forges write paths, whatever platform AutoBump runs on.
+func projectRelativePath(ctx *RepoContext, path string) string {
+	relative, err := filepath.Rel(ctx.ProjectConfig.Path, path)
 	if err != nil {
-		return filepath.Base(changelogPath)
+		return filepath.Base(path)
 	}
-	return relative
+	return filepath.ToSlash(relative)
 }
 
 // initialChangelogCommitMessage is the subject of the commit adding the new changelog, and the
@@ -564,7 +580,7 @@ func generateInitialChangelogPRDescription(changelogFile string) string {
 // commitInitialChangelog stages and commits the freshly created changelog file, signed the way
 // every other AutoBump commit is.
 func commitInitialChangelog(ctx *RepoContext, changelogPath string) error {
-	changelogFile := changelogRelativePath(ctx, changelogPath)
+	changelogFile := projectRelativePath(ctx, changelogPath)
 	if _, err := ctx.Worktree.Add(changelogFile); err != nil {
 		return fmt.Errorf("failed to stage changelog: %w", err)
 	}
@@ -739,17 +755,13 @@ func updateChangelogAndVersionFiles(ctx *RepoContext, changelogPath string) erro
 	return addFilesToWorktree(ctx, changelogPath, refreshedFiles, consumed)
 }
 
-// updateForkVersionFiles rewrites, in a fork versioning mode, only the version files the
-// repository's own .autobump.yaml declared for its language, writing the full fork version
-// into them. The built-in, published and operator version files stay untouched: their
-// patterns target the field that holds the upstream "X.Y.Z" (package.json's "version",
-// for one), which must not become "X.Y.Z.N". A fork that declares nothing gets no version
-// file rewritten, as before.
+// updateForkVersionFiles writes the full fork version into the version files the repository's
+// own .autobump.yaml declares, the only ones configuredVersionFiles returns in a fork versioning
+// mode. A fork that declares nothing gets no version file rewritten.
 func updateForkVersionFiles(
 	globalConfig *entities.GlobalConfig, projectConfig *entities.ProjectConfig, mode string,
 ) error {
-	declared := projectConfig.DeclaredVersionFiles(projectConfig.Language)
-	if len(declared) == 0 {
+	if len(projectConfig.DeclaredVersionFiles(projectConfig.Language)) == 0 {
 		logger.Infof(
 			"Fork versioning mode %q is active and the repository declares no version files; "+
 				"skipping language-specific version file updates for %s",
@@ -763,13 +775,7 @@ func updateForkVersionFiles(
 			"declares to %s", mode, projectConfig.NewVersion,
 	)
 
-	// The same lookup and rewrite as semver mode, over the declared files alone.
-	forkConfig := *globalConfig
-	forkConfig.LanguagesConfig = map[string]entities.LanguageConfig{
-		projectConfig.Language: {VersionFiles: declared}, //nolint:exhaustruct // only the version files apply
-	}
-
-	return updateVersion(&forkConfig, projectConfig)
+	return updateVersion(globalConfig, projectConfig)
 }
 
 // stageRewrittenFiles stages the files the module path rewrite changed. They are staged
@@ -1253,22 +1259,26 @@ func ProcessRepo(globalConfig *entities.GlobalConfig, projectConfig *entities.Pr
 	return nil
 }
 
-// honourSkipRequest reports whether the repository's own .autobump.yaml asked to be left
-// out of every release, and says so in the log when it did.
+// projectDisplayName returns the name a log line or a pull request calls the project by.
 //
-// The project name is empty when AutoBump was pointed at a path rather than handed a
+// The configured name is empty when AutoBump was pointed at a path rather than handed a
 // `projects[]` entry or a discovered repository, so the path's last element stands in for
 // it, the way FinalizeGlobalConfig names an entry that has no name.
+func projectDisplayName(projectConfig *entities.ProjectConfig) string {
+	if projectConfig.Name != "" {
+		return projectConfig.Name
+	}
+	return strings.TrimSuffix(filepath.Base(projectConfig.Path), ".git")
+}
+
+// honourSkipRequest reports whether the repository's own .autobump.yaml asked to be left
+// out of every release, and says so in the log when it did.
 func honourSkipRequest(projectConfig *entities.ProjectConfig) bool {
 	if !projectConfig.IsSkipped() {
 		return false
 	}
 
-	name := projectConfig.Name
-	if name == "" {
-		name = strings.TrimSuffix(filepath.Base(projectConfig.Path), ".git")
-	}
-
+	name := projectDisplayName(projectConfig)
 	if reason := projectConfig.SkipReason(); reason != "" {
 		logger.Infof("Skipping project '%s': .autobump.yaml requested skip (%s)", name, reason)
 	} else {
@@ -2015,7 +2025,28 @@ func processVersionFile(versionFile entities.VersionFile, newVersion string) (bo
 	return true, nil
 }
 
+// configuredVersionFiles returns the version_files entries that apply to the project's language.
+//
+// In a fork versioning mode those are only the ones the repository's own .autobump.yaml
+// declares. The built-in, published and operator ones target the field that holds the upstream
+// "X.Y.Z" (package.json's "version", for one), which must not become "X.Y.Z.N".
+func configuredVersionFiles(
+	globalConfig *entities.GlobalConfig, projectConfig *entities.ProjectConfig,
+) ([]entities.VersionFile, error) {
+	if IsForkVersioning(entities.ResolveVersioning(globalConfig, projectConfig)) {
+		return projectConfig.DeclaredVersionFiles(projectConfig.Language), nil
+	}
+
+	languageConfig, exists := globalConfig.LanguagesConfig[projectConfig.Language]
+	if !exists {
+		return nil, fmt.Errorf("%w: %s", ErrLanguageNotFoundInConfig, projectConfig.Language)
+	}
+	return languageConfig.VersionFiles, nil
+}
+
 // getVersionFiles returns the files in a project that contains the software's version number.
+// The release rewrites, stages and names in its pull request what this one lookup returns, so
+// the three agree.
 func getVersionFiles(
 	globalConfig *entities.GlobalConfig,
 	projectConfig *entities.ProjectConfig,
@@ -2052,20 +2083,20 @@ func getVersionFiles(
 		)
 	}
 
-	languageConfig, exists := globalConfig.LanguagesConfig[projectConfig.Language]
-	if !exists {
-		return nil, fmt.Errorf("%w: %s", ErrLanguageNotFoundInConfig, projectConfig.Language)
+	configured, err := configuredVersionFiles(globalConfig, projectConfig)
+	if err != nil {
+		return nil, err
 	}
 
-	for _, versionFile := range languageConfig.VersionFiles {
-		matches, err := filepath.Glob(
+	for _, versionFile := range configured {
+		matches, globErr := filepath.Glob(
 			filepath.Join(
 				projectConfig.Path,
 				strings.ReplaceAll(versionFile.Path, "{project_name}", projectName),
 			),
 		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get version files: %w", err)
+		if globErr != nil {
+			return nil, fmt.Errorf("failed to get version files: %w", globErr)
 		}
 		for _, match := range matches {
 			hasMatch, matchErr := versionFileHasPatternMatch(match, versionFile.Patterns)

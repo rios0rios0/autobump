@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the bump pull request leaving the project name blank when `autobump .` found the bump branch already there without a pull request: it now uses the name of the folder'
+time: '2026-12-30T03:02:48.14292683Z'

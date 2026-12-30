@@ -3,6 +3,7 @@ package commands_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,4 +285,76 @@ func TestUpdateChangelogAndVersionFilesForkModes(t *testing.T) {
 		assert.Contains(t, content, "  \"version\": \"3.4.0\",\n  \"forkVersion\": \"3.3.0.28\",\n")
 		assert.Contains(t, content, "    \"version\": \"3.3.0\"\n")
 	})
+}
+
+func TestForkReleaseVersionFiles(t *testing.T) {
+	t.Parallel()
+
+	const checklist = "\n### Review Checklist\n\n" +
+		"- [ ] Verify build passes\n- [ ] Verify tests pass\n- [ ] Review changelog entries\n"
+
+	// Both forks carry the package.json and the VERSION file. They differ only in what their
+	// own .autobump.yaml declares.
+	testCases := []struct {
+		name          string
+		projectConfig string
+		expected      string
+	}{
+		{
+			name:          "should name no version file in the pull request when the fork declares none",
+			projectConfig: "versioning: 'fork-dot'\n",
+			expected:      checklist + "\n---\n",
+		},
+		{
+			name: "should name only the declared version file in the pull request when the fork declares one",
+			projectConfig: "versioning: 'fork-dot'\nlanguages:\n  typescript:\n    version_files:\n" +
+				"      - path: 'VERSION'\n        patterns: ['(^)\\S+($)']\n",
+			expected: "- Updated version in `VERSION`\n" + checklist + "- [ ] Verify version file updates\n\n---\n",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given
+			repo := newForkRepo(t, forkRepoFiles{
+				projectConfig: testCase.projectConfig,
+				changelogName: "CHANGELOG.md",
+				changelog:     forkChangelog,
+				packageJSON:   forkPackageJSON,
+			})
+			require.NoError(t, os.WriteFile(filepath.Join(repo.path, "VERSION"), []byte("3.3.0.28"), 0o600))
+			repo.release(t, "CHANGELOG.md")
+
+			// when
+			description := commands.GeneratePRDescription(repo.ctx)
+
+			// then
+			assert.Contains(t, description,
+				"### Changes\n\n- Updated `CHANGELOG.md` with the new version and date\n"+testCase.expected)
+		})
+	}
+
+	t.Run("should leave an uncommitted edit out of the release when the fork does not declare the file",
+		func(t *testing.T) {
+			t.Parallel()
+
+			// given
+			repo := newForkRepo(t, forkRepoFiles{
+				projectConfig: "versioning: 'fork-dot'\n",
+				changelogName: "CHANGELOG.md",
+				changelog:     forkChangelog,
+				packageJSON:   forkPackageJSON,
+			})
+			edited := strings.Replace(forkPackageJSON, "upstream-dashboards", "renamed-dashboards", 1)
+			require.NoError(t, os.WriteFile(filepath.Join(repo.path, "package.json"), []byte(edited), 0o600))
+
+			// when
+			content := repo.release(t, "CHANGELOG.md")
+
+			// then
+			assert.Equal(t, edited, content)
+			assert.Equal(t, git.Unmodified, repo.packageJSONStaging(t))
+		})
 }

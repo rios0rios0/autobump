@@ -318,6 +318,129 @@ func TestGeneratePRDescription(t *testing.T) {
 		assert.Contains(t, result, "docs/CHANGES.md")
 		assert.NotContains(t, result, "CHANGELOG.md")
 	})
+
+	t.Run("should name the changelog the operator's changelog_path sets", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		ctx := &commands.RepoContext{
+			GlobalConfig: entitybuilders.NewGlobalConfigBuilder().
+				WithChangelogPath("docs/CHANGES.md").
+				BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().WithPath(t.TempDir()).BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "- Updated `docs/CHANGES.md` with the new version and date\n")
+	})
+
+	t.Run("should name the changelog the project's .chlog.yaml sets", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		dir := t.TempDir()
+		writeChlogConfig(t, dir, "changelogPath: 'docs/HISTORY.md'\n")
+		ctx := &commands.RepoContext{
+			GlobalConfig:  entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().WithPath(dir).BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "- Updated `docs/HISTORY.md` with the new version and date\n")
+	})
+
+	t.Run("should name the project after its folder when it has no name", func(t *testing.T) {
+		t.Parallel()
+
+		// given -- the bump branch already exists, so `autobump <path>` goes straight to its pull
+		// request, and nothing has named the project by then
+		ctx := &commands.RepoContext{
+			GlobalConfig: entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().
+				WithPath(filepath.Join(t.TempDir(), "my-project")).
+				WithNewVersion("1.0.0").
+				BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "This PR bumps the version to **1.0.0** for project **my-project**.\n")
+	})
+}
+
+func TestGeneratePRDescriptionVersionFiles(t *testing.T) {
+	t.Parallel()
+
+	// Both cases release the same workspace, whose three manifests share a base name. They
+	// differ only in the configured paths that match them.
+	testCases := []struct {
+		name     string
+		paths    []string
+		expected string
+	}{
+		{
+			name:  "should name each version file by its path when several share a base name",
+			paths: []string{"package.json", "plugins/*/package.json"},
+			expected: "- Updated version in `package.json`\n" +
+				"- Updated version in `plugins/backend/package.json`\n" +
+				"- Updated version in `plugins/frontend/package.json`\n",
+		},
+		{
+			name:  "should name a version file once when two configured paths match it",
+			paths: []string{"plugins/*/package.json", "plugins/backend/package.json"},
+			expected: "- Updated version in `plugins/backend/package.json`\n" +
+				"- Updated version in `plugins/frontend/package.json`\n",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given
+			manifest := "{\n  \"version\": \"7.0.0\",\n  \"private\": true\n}\n"
+			dir := writeProjectFiles(t, map[string]string{
+				"package.json":                  manifest,
+				"plugins/backend/package.json":  manifest,
+				"plugins/frontend/package.json": manifest,
+			})
+			versionFiles := make([]entities.VersionFile, 0, len(testCase.paths))
+			for _, path := range testCase.paths {
+				versionFiles = append(versionFiles, entities.VersionFile{
+					Path: path, Patterns: []string{`("version":\s*")[^"]+(")`},
+				})
+			}
+			ctx := &commands.RepoContext{
+				GlobalConfig: entitybuilders.NewGlobalConfigBuilder().
+					WithLanguagesConfig(map[string]entities.LanguageConfig{
+						"typescript": {VersionFiles: versionFiles},
+					}).BuildGlobalConfig(),
+				ProjectConfig: entitybuilders.NewProjectConfigBuilder().
+					WithPath(dir).
+					WithName("workspace").
+					WithLanguage("typescript").
+					WithNewVersion("8.0.0").
+					BuildProjectConfig(),
+			}
+
+			// when
+			result := commands.GeneratePRDescription(ctx)
+
+			// then
+			assert.Contains(t, result,
+				"- Updated `CHANGELOG.md` with the new version and date\n"+
+					testCase.expected+
+					"\n### Review Checklist\n")
+		})
+	}
 }
 
 func TestEnsureProjectLanguage(t *testing.T) {
