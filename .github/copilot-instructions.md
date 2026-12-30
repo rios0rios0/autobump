@@ -1,6 +1,6 @@
 # AutoBump
 
-AutoBump is a Go CLI tool that automatically updates CHANGELOG.md files according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html) standards, commits changes, pushes commits, and creates merge/pull requests on GitHub, GitLab, and Azure DevOps. It supports multiple programming languages including Go, Java, Python, Dart/Flutter, TypeScript, and C#.
+AutoBump is a Go CLI tool that automatically updates CHANGELOG.md files according to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html) standards, commits changes, pushes commits, and creates merge/pull requests on GitHub, GitLab, and Azure DevOps. It supports C#, Dart/Flutter, Go, Helm, Java, Python, Terraform and TypeScript (`configs/autobump.yaml` is the source of truth).
 
 ## Working Effectively
 
@@ -19,7 +19,7 @@ This project uses the [rios0rios0/pipelines](https://github.com/rios0rios0/pipel
 
 ```bash
 make lint    # golangci-lint via pipeline scripts
-make test    # unit + integration tests via pipeline scripts
+make test    # full test suite via pipeline scripts (no integration-tagged tests exist today)
 make sast    # CodeQL, Semgrep, Hadolint, ShellCheck, Gitleaks
 ```
 
@@ -54,6 +54,8 @@ autobump/
 ├── internal/
 │   ├── app.go                           # AppInternal: aggregates all controllers
 │   ├── container.go                     # RegisterProviders: wires all DIG layers
+│   ├── self_update_attestation.go       # selfUpdateAttestation: build-provenance policy
+│   │                                    #   for self-update (AUTOBUMP_ATTESTATION)
 │   ├── domain/
 │   │   ├── commands/
 │   │   │   ├── service.go               # Use cases: ProcessRepo, IterateProjects,
@@ -64,6 +66,7 @@ autobump/
 │   │   │   │                            #   .changes/unreleased/ fragments into
 │   │   │   │                            #   Keep a Changelog entries, marking the
 │   │   │   │                            #   ones flagged --breaking
+│   │   │   ├── chlog_fragment_repair.go # Repairs a fragment's unescaped apostrophe
 │   │   │   ├── go_module_path.go         # Moves a Go library's module path, imports
 │   │   │   │                            #   and references to the released major
 │   │   │   ├── cleanup.go                # cleanupStaleBumpBranches: deletes stale
@@ -71,6 +74,12 @@ autobump/
 │   │   │   ├── api_token.go              # resolveAPIToken: the forge API token, the
 │   │   │   │                            #   configured one first, then gitforge's
 │   │   │   │                            #   credential chain (env vars, gh/az CLI)
+│   │   │   ├── refresh_recipes.go       # refreshRecipes: compile-time refresh argv
+│   │   │   ├── refresh_commands*.go     # runRefreshCommands; per-OS process groups
+│   │   │   ├── ssh_diagnostics.go       # Explains SSH push failures
+│   │   │   ├── version_file_hooks.go    # versionFileHooks: per-file rewrite exceptions
+│   │   │   ├── workspace.go             # Clone workspace, refreshEnv,
+│   │   │   │                            #   CleanupStaleWorkspaces
 │   │   │   ├── self_update.go           # SelfUpdate interface and SelfUpdateRunnerFunc type
 │   │   │   ├── self_update_command.go   # SelfUpdateCommand implementation (via cliforge)
 │   │   │   ├── version.go              # Version interface
@@ -86,6 +95,7 @@ autobump/
 │   │       │                            #   deduplication, verb-based reclassification,
 │   │       │                            #   ordering; section bounds and the link footer
 │   │       ├── changelog_breaking.go    # One canonical breaking-change marker per entry
+│   │       ├── config_layers.go         # Config layering engine and trust rules
 │   │       ├── controller.go            # Controller interface and ControllerBind struct
 │   │       ├── repository.go            # Re-exports gitforge entities: ServiceType,
 │   │       │                            #   LatestTag, BranchStatus, Repository,
@@ -114,6 +124,7 @@ autobump/
 ├── test/
 │   └── domain/
 │       └── entitybuilders/
+│           ├── clone.go                  # cloneBase helper shared by the builders
 │           ├── global_config_builder.go  # Test builder for GlobalConfig
 │           ├── project_config_builder.go # Test builder for ProjectConfig
 │           ├── provider_config_builder.go # Test builder for ProviderConfig

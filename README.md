@@ -24,8 +24,8 @@ AutoBump supports automatic language detection and version updates for:
 - **Dart/Flutter**: Detects via `pubspec.yaml`, updates its `version` field. A Flutter build number is carried across the bump and incremented (`1.2.3+7` → `1.3.0+8`), preserving zero padding, because stores reject an upload whose build number did not increase
 - **Go**: Detects via `go.mod`; versions managed through git tags; APIs documented with Swagger (`swaggo`) also get the `@version` annotation in the entrypoint (`main.go`, `cmd/main.go`, or `cmd/*/main.go`) and the generated `docs.go`/`swagger.json`/`swagger.yaml` — or `openapi.json`/`openapi.yaml`, the OpenAPI 3 names the `swag` output is commonly renamed to — (under `docs/`, `cmd/docs/`, or `cmd/*/docs/`) updated; a library released at v2 or later also has its [module path](#go-module-major-versions) moved to the new major
 - **Helm**: Detects via `Chart.yaml`, updates the `version` field in `Chart.yaml`
-- **Java**: Detects via `build.gradle`, `pom.xml`, updates `build.gradle` and `application.yaml`
-- **Python**: Detects via `pyproject.toml`, `setup.py`, updates `__init__.py`
+- **Java**: Detects via `build.gradle`, `pom.xml`, updates `build.gradle`, `lib/build.gradle`, `pom.xml` (the project's own version, not its `<parent>`) and `src/main/resources/application.yaml`
+- **Python**: Detects via `pyproject.toml`, `setup.cfg`, `setup.py`, updates `{project_name}/__init__.py`
 - **Terraform**: Detects via `*.tf`, `versions.tf`; versions managed through git tags (no version file)
 - **TypeScript**: Detects via `package.json`, `tsconfig.json`, updates `package.json`
 - **C#**: Detects via `*.sln`, `*.csproj`, updates project files

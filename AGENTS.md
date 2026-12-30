@@ -42,8 +42,6 @@ parallel test. Do not add `t.Parallel()` to one of those without reading why it 
 
 Clean Architecture with Hexagonal (Ports & Adapters) design using `go.uber.org/dig` for dependency injection.
 
-### Layer Structure
-
 - **`cmd/autobump/`** — Entry point (`main.go`) and DI wiring (`dig.go`)
 - **`internal/domain/`** — Business logic and contracts (no framework dependencies)
   - `commands/` — Core use cases in `service.go` (`ProcessRepo`, `IterateProjects`, `DiscoverAndProcess`, `DetectProjectLanguage`) plus `VersionCommand` and `SelfUpdateCommand`
@@ -53,15 +51,6 @@ Clean Architecture with Hexagonal (Ports & Adapters) design using `go.uber.org/d
   - `repositories/` — Git provider adapters wrapping `gitforge`'s `ProviderRegistry`
 - **`internal/support/`** — Shared utilities (file I/O, HTTP, URL helpers)
 - **`test/domain/entitybuilders/`** — testkit-based Builder pattern for test data
-
-### Dependency Flow
-
-```
-main.go → dig.go → container.go → registers all providers into dig container
-                                    ├── repositories (gitforge adapters: GitHub, GitLab, AzureDevOps)
-                                    ├── controllers (Cobra commands)
-                                    └── AppInternal (aggregates controllers)
-```
 
 Dependencies always point inward: infrastructure → domain, never the reverse.
 
@@ -92,18 +81,11 @@ run's final summary. Keep the log lines `Failed to initialize provider`, `Failed
 in` and `Discovery complete: N repos processed, M errors` as they are: the scheduled workflow in
 rios0rios0/autobump-automation parses them.
 
-### Language Detection Strategy
-
-Three-stage fallback in `DetectProjectLanguage`:
-1. **langforge registry** — Marker files (go.mod, package.json, etc.)
-2. **Config special patterns** — Custom glob patterns from `autobump.yaml`
-3. **File extensions** — langforge classifier-based fallback
-
 ## Testing Conventions
 
 - BDD structure with `// given`, `// when`, `// then` comment blocks
 - Test names: `t.Run("should ... when ...", ...)` format
-- Unit tests use `t.Parallel()` at both the parent and subtest level, and carry no build tag. The exceptions are documented in a comment on the test function
+- Unit tests call `t.Parallel()` at both the parent and subtest level (exceptions: see above)
 - Assertions via `testify/assert` and `testify/require`
 - Test data via Builder pattern in `test/domain/entitybuilders/`
 - White-box testing via `export_test.go` files that expose unexported functions
@@ -116,12 +98,10 @@ published defaults (the same file fetched from `main`, best effort) -> the opera
 (`-c`, else `~/` or `~/.config/`) -> the repository's own `.autobump.yaml`.
 `internal/domain/entities/config_layers.go` is the engine; `configLoader` in
 `internal/infrastructure/controllers/config_helpers.go` assembles the first three, and
-`loadProjectConfigOverrides` (`service.go`) applies the fourth after the clone. `yaml.v3`
-decodes into a non-zero struct, so absent-versus-`false` needs no pointer fields; maps decode
-into fresh elements, so `LanguagesConfig` is blanked before the decode and re-merged with
-`MergeLanguagesConfig`. Apply is atomic, and a comments-only document (`io.EOF`) is a layer
-with nothing to say. The embedded defaults and the operator's file decode strictly; the
-fetched and project layers do not.
+`loadProjectConfigOverrides` (`service.go`) applies the fourth after the clone. The embedded
+defaults and the operator's file decode strictly; the fetched and project layers do not.
+Credentials are resolved once, by `FinalizeGlobalConfig` over the *folded* configuration, never
+per layer.
 
 The trust rules below are security boundaries. The reasoning lives in the doc comments of the
 functions named; read it before changing one.
@@ -131,186 +111,107 @@ functions named; read it before changing one.
   The schema is the enforcement; never add one. `operatorOnlyKeys` only reports what was ignored.
 - `${ENV_VAR}` expansion reads the operator's environment, so `FinalizeGlobalConfig` applies
   it to operator-only keys alone (`providers[].token` and the three top-level access tokens).
-  Never expand a key a restricted layer can set: a repository's `.autobump.yaml` could then
-  copy any of the operator's variables into a request or a log line.
+  Never expand a key a restricted layer can set, nor a passphrase (`gpg_key_passphrase`,
+  `ssh_key_passphrase`: free text that may contain `${...}`).
+- `handleTokenFile` reads a path only when `os.Stat` accepts it, and no log line there may carry
+  a value it did not read as a path, since that value may be the passphrase (`pathErrorCause`).
 - `cleanup_stale_branches` may be switched **off** by a restricted layer, never on
   (`acceptSwitchOff`): an enable would arrive after `applySkipCleanupFlag` and override
   `--skip-cleanup`.
 - `refresh` is judged by `acceptRefresh`: off is honoured from any layer; on only from the
   repository's own file (`LayerProjectConfig`), never from `LayerPublishedDefaults`.
-- The operator's veto is **not** the layer order: the project layer folds after the
-  operator's, and `RefreshEnabled` reads `projectConfig.Refresh` first. `resolveRefreshVeto`
-  records an explicit operator `refresh: false` (from the document's keys, not the decoded
-  pointer) in the unexported `GlobalConfig.refreshVetoed`, and both `acceptRefresh` and
-  `applyToProject` refuse a project enable against it. An omitted key is not a veto
-  (documented in the README for discovery mode).
-- `bump_branch_prefix` is operator-only *and* validated by `ValidateBumpBranchPrefix` (a name
-  git accepts, containing a `/`, not ending at one), because cleanup deletes what it matches.
-  `filterStaleBumpBranches` selects only the prefix followed by a version `createBumpBranch`
-  produces (`bumpBranchVersionRegex`: `X.Y.Z`, `X.Y.Z.N` or `X.Y.Z-N`), never the default
-  branch; a prefix match alone is not ownership.
+- The operator's veto is **not** the layer order: the project layer folds after the operator's.
+  `resolveRefreshVeto` records an explicit operator `refresh: false` (from the document's keys,
+  not the decoded pointer), and both `acceptRefresh` and `applyToProject` refuse a project
+  enable against it. An omitted key is not a veto.
+- `bump_branch_prefix` is operator-only *and* validated by `ValidateBumpBranchPrefix`, because
+  cleanup deletes what it matches. `filterStaleBumpBranches` selects only the prefix followed by
+  a version `createBumpBranch` produces (`bumpBranchVersionRegex`), never the default branch; a
+  prefix match alone is not ownership.
 - A token the credential fallback finds goes to the forge **API** alone. `collectTokens` and
   `collectAuthMethods` (clone, push, branch listing and deletion) must never include it:
   gitforge matches a forge by a substring of the remote URL, and an HTTP(S) push sends Basic
   auth to the remote's own host, so a lookalike host would receive the operator's `gh` token.
-  gitforge's providers call fixed API hosts. `TestForgeAPICallsUseCredentialFallback` pins it.
+  `TestForgeAPICallsUseCredentialFallback` pins it.
+- `CI_JOB_TOKEN` goes only to destinations on the job's own GitLab server
+  (`gitLabCIJobTokenFor`, using `GlobalConfig.GitLabCIServerHost` from the reader `main.go`
+  installs with `entities.SetGitLabCIServerHostReader`; `TestInstallGitLabCIServerHostReader`
+  pins the wiring). An unknown server, including no reader installed, withholds it everywhere.
 
-Credentials are resolved once, by `FinalizeGlobalConfig` over the *folded* configuration,
-never per layer. `providers[].token` and the top-level `github_access_token`,
-`gitlab_access_token` and `azure_devops_access_token` go through gitforge's `ResolveToken`:
-an inline string, a `${ENV_VAR}` reference (an unset variable is warned about and becomes
-empty), or a file path, checked after the expansion. `gpg_key_passphrase` and
-`ssh_key_passphrase` go through `handleTokenFile`: an inline string or a file path, never
-expanded, because a passphrase is free text that may contain `${...}`; `GPG_PASSPHRASE`
-fills an empty GPG passphrase. `handleTokenFile` reads a path only when `os.Stat` accepts
-it, and no log line there may carry a value it did not read as a path, since that value may
-be the passphrase: a Stat failure other than not-exist is warned about by the setting and
-the `*fs.PathError`'s cause alone (`pathErrorCause`). SSH push auth uses `ssh_key_path`,
-`ssh_key_passphrase` and `ssh_auth_sock`; common agent sockets are auto-detected when not
-set. `FinalizeGlobalConfig` also reads `CI_JOB_TOKEN`, and records in `GlobalConfig.GitLabCIServerHost` the GitLab server the job runs on, from the reader `main.go` installs with `entities.SetGitLabCIServerHostReader` (gitforge's `GitLabCIServerHost`, which reads only the job's `CI_SERVER_*` variables; `TestInstallGitLabCIServerHostReader` pins the wiring). `gitLabCIJobTokenFor` then gives the job token only to destinations on that server: the GitLab API (`resolveToken`, always gitlab.com) and git (`collectTokens`: the clone URL, or every origin URL for push and cleanup). gitforge recognises GitLab by a substring of the URL, so without that rule a self-managed runner's token reached gitlab.com. An unknown server, including no reader installed, withholds it everywhere.
-
-The forge API calls (`openPullRequest`, `checkPullRequestExists`, `resolveCleanupProvider`)
-take their token from `resolveAPIToken` (`api_token.go`): the configured token first
-(`resolveToken`), and only when the configuration holds none for the forge,
-`RepoContext.CredentialFallback`. That is gitforge's `NewDefaultCredentialResolver()` chain,
-installed in `main.go` through `SetCredentialFallback` and copied into every repository's
-context by `ProcessRepo`: the forge's token environment variables, then
-`gh auth token --hostname github.com` or `az account get-access-token`, with the Azure DevOps
-request naming origin's organization so az picks its tenant. `askCredentialFallback` keeps the
-answer per `CredentialRequest` on the context, failures included, so each repository asks at
-most once per forge; it logs the credential's `Source` at INFO and never its `Token`.
-`apiTokenSettings` names each forge's key for the warnings and limits the fallback to the forges
-AutoBump has an API client for. Discovery never reaches the fallback: every discovered
-repository carries its provider's token as `project_access_token`. The package default is nil,
-so tests never run gh or az: set `CredentialFallback` on the context to gitforge's
+The forge API calls (`openPullRequest`, `checkPullRequestExists`, `resolveCleanupProvider`) take
+their token from `resolveAPIToken` (`api_token.go`): the configured token first, and only when
+the configuration holds none for the forge, `RepoContext.CredentialFallback` (gitforge's
+`NewDefaultCredentialResolver()`, installed in `main.go` through `SetCredentialFallback`). Log a
+fallback credential's `Source`, never its `Token`. The package default is nil, so tests never
+run gh or az: set `CredentialFallback` on the context to gitforge's
 `doubles.CredentialResolverStub`, or call `SetCredentialFallback` (and reset it) in a test that
 goes through `ProcessRepo`.
 
 Pushes run on go-git's **pure-Go** SSH client: `collectSSHAuthMethods` can only use a key file
 or a Unix socket it can dial, and `core.sshCommand` or an `ssh` wrapper on `PATH` is never run
-(commit signing does shell out to `gpg.ssh.program`). `ssh_diagnostics.go` explains the
-failure (`explainSSHPushFailure` → `ErrNoSSHCredential`, naming the push URL's host) only
-when origin's push URL is SSH and no method was collected, and an unresolvable host
-(`ErrSSHHostUnresolved`, from a `*net.DNSError`, naming the files from gitforge's
-`SSHConfigSearchDescription`) before that. gitforge's transport dials the push URL's host
-verbatim unless an alias's `HostName` replaces it, so a DNS name that differs from that host
-(compared exactly) is a defined alias's `HostName`, and `describeUnresolvedSSHHost` says so
-instead of asking for the alias to be defined. The push URL is the last of origin's URLs, its
-`pushurl` when one is set: `originPushURL` mirrors gitforge's unexported `originPushTarget`,
-the URL `PushWithTransportDetection` classifies and dials. Origin's first URL is the fetch
-URL and the forge API's: `azureDevOpsOrganization` reads it through `GetRemoteRepoURL`, like
-the API calls it asks a token for. Everything that reaches the renderers has already failed
-to dial, so a detected socket there is a dead one (`UnusableAgentSockets`);
-`TestDetectSSHEnvironment` covers that seam with a real socket.
+(commit signing does shell out to `gpg.ssh.program`). `ssh_diagnostics.go` explains push
+failures; `originPushURL` mirrors gitforge's unexported `originPushTarget`. The SSH client
+configuration (ssh_config aliases, known_hosts discovery, agent auth) lives in **gitforge**
+(`pkg/git/infrastructure`, `ssh_*.go`), shared with autoupdate and installed once in `main.go`
+by `gitInfra.InstallSSHTransportWith`: change that behaviour in gitforge, not here. Give every
+SSH auth method `KnownHostsCallback`, because the transport reads the host key types it pins
+from the same files.
 
-The SSH client configuration lives in **gitforge** (`pkg/git/infrastructure`, `ssh_*.go`), shared
-with autoupdate; `main.go` calls `gitInfra.InstallSSHTransportWith` once, with a `MissingKeyRemedy`
-of `configure it as ssh_key_path`, so the warning for an `IdentitiesOnly` alias with no key to
-offer names AutoBump's key-file setting, which gitforge cannot know. That installs gitforge's
-transport under every go-git SSH connection (push, clone, stale-branch listing and gitforge's own
-fallback), which resolves host aliases through ssh_config (`HostName`, `Port`, `IdentityFile`,
-`IdentitiesOnly`; under WSL, the Windows profile's file only when git runs `ssh.exe`), offers
-keys in OpenSSH's order, and negotiates only the host key types known_hosts records, and it
-installs gitforge's known_hosts discovery (Windows profiles under WSL included) for the
-fallback. `collectSSHAuthMethods` builds its methods from gitforge's `NewSSHAgentAuthFromSocket`
-(signs over a connection per signature; retries a listing a relay dropped),
-`DetectSSHAgentSockets` and `KnownHostsCallback` — give every SSH auth method
-`KnownHostsCallback`, because the transport reads the host key types it pins from the same
-files. Change that behaviour in gitforge, not here.
-
-Versioning modes: `semver` (default), `fork-dot`, `fork-dash`. Fork modes increment only the trailing fork digit (e.g. `3.3.0.16` → `3.3.0.17`) and skip the refresh and every version file except the `version_files` the repository's own `.autobump.yaml` declares, which get the full fork version (`ProjectConfig.DeclaredVersionFiles`, `configuredVersionFiles`). `getVersionFiles` applies that rule for every caller, so the version files a release rewrites, stages and names in its pull request are the same. See `internal/domain/commands/fork_version.go`.
+Versioning modes: `semver` (default), `fork-dot`, `fork-dash` (`fork_version.go`). Fork modes
+increment only the trailing fork digit (`3.3.0.16` → `3.3.0.17`), skip the refresh, and rewrite
+only the `version_files` the repository's own `.autobump.yaml` declares
+(`ProjectConfig.DeclaredVersionFiles`, `configuredVersionFiles`). `getVersionFiles` applies that
+rule for every caller, so the files a release rewrites, stages and names in its PR are the same.
 
 A repository's own `.autobump.yaml` may set `refresh`, `changelog_path`, `versioning`,
 `detect_chlog`, `cleanup_stale_branches`, `exclude_forks`, `exclude_archived`, `languages`,
-`skip` and `reason`. `ApplyProjectLayer` folds it onto the configuration *and* onto the
-project entry, where it wins over the operator's `projects[]` entry; the entry pass reads what
-*that document* declared, not the folded result, so a global default never overwrites the
-entry written beside it. `resolveChangelogPath` falls back to `GlobalConfig.ChangelogPath`.
-
-`skip` (with an optional `reason`) is the one key only the project layer may set:
-`applyToProject` writes it to the unexported `ProjectConfig.skip`/`skipReason` (read via
-`IsSkipped`/`SkipReason`), and `applyTo` warns when the built-in or published defaults carry
-it. `ProcessRepo` calls `honourSkipRequest` right after `loadProjectConfigOverrides`, before
-`resolveChangelogPath`, `setupChangelog`, stale-branch cleanup, branch, commit, push or PR, so
-a skipped repository is left untouched. Every mode goes through `ProcessRepo`.
+`skip` and `reason`, and wins over the operator's `projects[]` entry (`ApplyProjectLayer`). The
+entry pass reads what *that document* declared, not the folded result, so a global default never
+overwrites the entry written beside it. `skip` is the one key only the project layer may set;
+`ProcessRepo` calls `honourSkipRequest` right after `loadProjectConfigOverrides`, before any
+changelog, cleanup, branch, commit, push or PR, in every mode.
 
 ## Release Pipeline
 
-- **Refresh** (`refresh`, opt-in, top-level or per language) regenerates lockfiles after the
-  regex version rewrite: recipes in `refresh_recipes.go`, run by `refresh_commands.go`, output
-  staged via `addFilesToWorktree`. **AutoBump owns the argv**: recipes are compile-time
-  constants, and configuration only says *whether* to run. Only `typescript`/`javascript`/`node`
-  have recipes; `nodeMarkers` is ordered (`packageManager` before lockfiles); Yarn Classic is
-  skipped. Keep every resolution-only flag, including `--ignore-pnpmfile` and
-  `YARN_IGNORE_PATH=1`, which block repository-supplied JavaScript that `--ignore-scripts` does
-  not reach. A missing package manager aborts that repository's release
-  (`ErrRefreshManagerMissing`) instead of skipping.
+- **Refresh** (opt-in): recipes in `refresh_recipes.go`, run by `refresh_commands.go`.
+  **AutoBump owns the argv**: recipes are compile-time constants, and configuration only says
+  *whether* to run. Only `typescript`/`javascript`/`node` have recipes; `nodeMarkers` is ordered
+  (`packageManager` before lockfiles); Yarn Classic is skipped. Keep every resolution-only flag,
+  including `--ignore-pnpmfile` and `YARN_IGNORE_PATH=1`, which block repository-supplied
+  JavaScript that `--ignore-scripts` does not reach. A missing package manager aborts that
+  repository's release (`ErrRefreshManagerMissing`) instead of skipping.
 - **Changelog reads** all go through `readChangelogLines` (`service.go`), which splices chlog
-  fragments and then runs `entities.NormalizeUnreleasedSection` (`changelog_normalize.go`:
-  one line per entry, heading repair, breaking-marker canonicalisation, deduplication, verb
-  reclassification, ordering; `[Unreleased]` only, idempotent). Put new changelog rules there
-  so chlog fragments and fork mode get them. Rules move *entries*, and every entry is folded
-  onto its bullet's line before they run, so they judge the line a release publishes. Heading
-  repair matters: the renderer buckets by the exact string `### Added`.
-- **chlog** (`chlog.go`, opt-out via `entities.ChlogEnabled` / `detect_chlog`): fragments in
-  `.changes/unreleased/` render as Keep a Changelog entries merged with `[Unreleased]`, and
-  AutoBump's own SemVer rules pick the bump. `consumeChlogFragments` deletes consumed
-  fragments and `stageChlogConsumption` stages the removals plus the `.gitkeep` from
-  `KeepChlogUnreleasedDirectory`, so the directory (and chlog detection) survives.
-  `ChlogFragment.Breaking` goes through `entities.NormalizeBreakingChangeMarker`, never a
-  prepend. A pending `.changes/v*.md` aborts with `ErrChlogPendingVersionFiles`. chlog's
-  format is re-implemented, not imported (command-only module).
-- **Entries are single lines; history is never rewritten.** `NormalizeUnreleasedSection`
-  joins everything under a bullet in `[Unreleased]` onto the bullet's line before any other
-  rule: `UnwrapChangelogEntries` what CommonMark keeps in the entry (a wrapped line, a nested
-  list item with its `-` dropped and an ordered one's number kept, an indented paragraph, a
-  fenced code block as inline code), and `foldContinuation` what a writer left at column 0
-  under it. Items and code join after `; `, a paragraph after `. `, unless the text already
-  ends in punctuation. One read is enough, since fork mode releases the first. Structure
-  cannot survive a release: gitforge counts, deduplicates and reclassifies every
-  `[Unreleased]` line on its own, and the sort needs contiguous `- ` runs. A released section
-  comes back exactly as it was, wrapped or nested entries included, provided versions are
-  listed newest first (gitforge's `Process` ends `[Unreleased]` at the highest version's
-  header and folds any section above it into the release): `UnreleasedBounds` ends
-  `[Unreleased]` at the first version header no entry's code block holds (chlog splices by the
-  same bounds), and `releaseChangelog` sorts only the section the release wrote
-  (`sortReleaseEntries`). A version header or section heading closes an entry at any
-  indentation, any other `#` only at column 0. The block of links that ends the file belongs
-  to no section (`ChangelogFooterStart`, after a blank line): `releaseChangelog` holds it back
-  from gitforge, whose first release (`ProcessNew`) would publish each link as an entry.
-  **Never hand-wrap a `CHANGELOG.md` entry or a chlog fragment body, nor nest a list or a
-  code block under one**; write each as one line.
-- **Go module major versions** (`go_module_path.go`): for repositories with a `vX.Y.Z` tag
-  (`publishesGoModuleVersions`), `prepareGoModulePathChange` runs first in
-  `updateChangelogAndVersionFiles` and moves the module path, imports and references to the
-  released major, preparing every edit in memory before anything is written. It touches
-  tracked files only (`trackedModuleFiles`; symlinks and submodules skipped), rewrites
-  references outside Go source only after a `moduleReferenceContexts` anchor
-  (`followedByMajorSuffix` prevents `/v4/v5`), and excludes the changelog and chlog directory.
-  A path that fell behind is repaired under `Fixed`; that note is merged in
+  fragments and then runs `entities.NormalizeUnreleasedSection` (`changelog_normalize.go`,
+  `[Unreleased]` only, idempotent). Put new changelog rules there so chlog fragments and fork
+  mode get them. Heading repair matters: the renderer buckets by the exact string `### Added`.
+- **chlog** (`chlog.go`): re-implemented, not imported (command-only module). Consumed fragments
+  are deleted and staged with the `.gitkeep` from `KeepChlogUnreleasedDirectory`, so chlog
+  detection survives. `ChlogFragment.Breaking` goes through
+  `entities.NormalizeBreakingChangeMarker`, never a prepend. A pending `.changes/v*.md` aborts
+  with `ErrChlogPendingVersionFiles`.
+- **Entries are single lines; released history is never rewritten.** The normaliser folds
+  everything under a bullet in `[Unreleased]` onto its line before any other rule, because
+  gitforge counts, deduplicates and reclassifies every line on its own. `UnreleasedBounds` ends
+  the section; `releaseChangelog` sorts only the section the release wrote and holds the
+  trailing link block (`ChangelogFooterStart`) back from gitforge. **Never hand-wrap a
+  `CHANGELOG.md` entry or a chlog fragment body, nor nest a list or a code block under one**;
+  write each as one line.
+- **Go module major versions** (`go_module_path.go`): `prepareGoModulePathChange` runs first in
+  `updateChangelogAndVersionFiles`, only for repositories with a `vX.Y.Z` tag. It touches
+  tracked files only and never the changelog or chlog directory. The repair note is merged in
   `updateChangelogFile`, not at `readChangelogLines`, so an AutoBump-written entry never
-  triggers a release. Imports are rewritten at their literal's offsets and gofmt-clean files
-  re-formatted; files whose imports do not parse are left alone.
-- **Workspace** (`workspace.go`): `cloneRepo` clones into `autobump-<digits>` under
-  `os.TempDir()` (`repo/`, plus `tooling/` for refresh caches). `ProcessRepo` defers
-  `removeWorkspace` *before* checking the clone's error, so every outcome removes it.
-  `recordRemoteDefaultBranch` writes `refs/remotes/origin/HEAD` after the clone because
-  `resolveDefaultBranch` reads only that reference. `refreshCacheVariables` moves caches only
-  (never `YARN_CACHE_FOLDER` or `npm_config_store_dir`); a new recipe adds its cache variables
-  there. `CleanupStaleWorkspaces` deletes only names `isWorkspaceName` accepts; never widen it
-  to a glob.
-- **Missing changelog**: in AutoBump's own clone (`RepoContext.Cloned`),
-  `proposeInitialChangelog` creates it on `initialChangelogBranch` (`chore/add-changelog`,
-  outside the bump prefix), pushes, opens a PR, and returns to the starting branch; it never
-  commits to the starting branch. `autobump .` commits it in place
-  (`commitInitialChangelogInPlace`). Only creating the file fails the release; proposing it is
-  best-effort.
-- **Stale branch cleanup** (`cleanup.go`): `cleanupStaleBumpBranches` runs before
-  `createBumpBranch`, only when a bump is needed, and is best-effort and opt-out
-  (`entities.CleanupEnabled`, `--skip-cleanup` via `applySkipCleanupFlag`).
-  `entities.ResolveBumpBranchPrefix` (default `chore/bump-`) drives both creation and cleanup.
-  `removeStaleBumpBranch` deletes the branch *before* closing its PR/MR (Azure DevOps
-  abandons), and closes nothing when the deletion is refused; side effects come in through
+  triggers a release.
+- **Workspace** (`workspace.go`): `ProcessRepo` defers `removeWorkspace` *before* checking the
+  clone's error, so every outcome removes it. `refreshCacheVariables` moves caches only (never
+  `YARN_CACHE_FOLDER` or `npm_config_store_dir`); a new recipe adds its cache variables there.
+  `CleanupStaleWorkspaces` deletes only names `isWorkspaceName` accepts; never widen it to a glob.
+- **Missing changelog**: in AutoBump's own clone, `proposeInitialChangelog` opens a PR from
+  `initialChangelogBranch` (outside the bump prefix) and never commits to the starting branch;
+  `autobump .` commits it in place (`commitInitialChangelogInPlace`).
+- **Stale branch cleanup** (`cleanup.go`): runs before `createBumpBranch`, only when a bump is
+  needed, and is best-effort and opt-out. `entities.ResolveBumpBranchPrefix` drives both
+  creation and cleanup. `removeStaleBumpBranch` deletes the branch *before* closing its PR/MR,
+  and closes nothing when the deletion is refused; side effects come in through
   `staleBranchActions` so the order is testable without a forge.
 
 <!-- chlog:start -->
