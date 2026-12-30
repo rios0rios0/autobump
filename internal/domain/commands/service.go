@@ -363,8 +363,8 @@ func generatePRDescription(ctx *RepoContext) string {
 	fmt.Fprintf(&sb, "- Updated `%s` with the new version and date\n", changelogFile)
 
 	versionFiles, _ := getVersionFiles(ctx.GlobalConfig, ctx.ProjectConfig)
-	for _, vf := range versionFiles {
-		fmt.Fprintf(&sb, "- Updated version in `%s`\n", filepath.Base(vf.Path))
+	for _, name := range versionFileNames(ctx, versionFiles) {
+		fmt.Fprintf(&sb, "- Updated version in `%s`\n", name)
 	}
 	if change := ctx.GoModulePathChange; change != nil {
 		fmt.Fprintf(&sb, "- Changed the Go module path from `%s` to `%s` in %d file(s)\n",
@@ -386,6 +386,21 @@ func generatePRDescription(ctx *RepoContext) string {
 	sb.WriteString("\n---\n")
 	sb.WriteString("*This PR was automatically created by [AutoBump](https://github.com/rios0rios0/autobump)*\n")
 	return sb.String()
+}
+
+// versionFileNames returns the version files as the pull request names them: by path from the
+// repository root, since every package of a workspace has a manifest of the same base name, and
+// once each, since two version_files entries can match the same file.
+func versionFileNames(ctx *RepoContext, versionFiles []entities.VersionFile) []string {
+	names := make([]string, 0, len(versionFiles))
+	for _, versionFile := range versionFiles {
+		// The forge writes paths with forward slashes, whatever platform AutoBump runs on.
+		name := filepath.ToSlash(projectRelativePath(ctx, versionFile.Path))
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func cloneRepoIfNeeded(ctx *RepoContext) (string, error) {
@@ -511,7 +526,7 @@ func ensureInitialChangelogPullRequest(ctx *RepoContext, changelogPath string) {
 		return
 	}
 
-	changelogFile := changelogRelativePath(ctx, changelogPath)
+	changelogFile := projectRelativePath(ctx, changelogPath)
 	if err = openPullRequest(
 		ctx, ctx.Repo, initialChangelogBranch, serviceType,
 		initialChangelogCommitMessage(changelogFile), generateInitialChangelogPRDescription(changelogFile),
@@ -534,12 +549,12 @@ func returnToStartingBranch(ctx *RepoContext) {
 	}
 }
 
-// changelogRelativePath returns the changelog's path relative to the project root, falling
-// back to its base name when the two cannot be related.
-func changelogRelativePath(ctx *RepoContext, changelogPath string) string {
-	relative, err := filepath.Rel(ctx.ProjectConfig.Path, changelogPath)
+// projectRelativePath returns a file's path relative to the project root, falling back to its
+// base name when the two cannot be related.
+func projectRelativePath(ctx *RepoContext, path string) string {
+	relative, err := filepath.Rel(ctx.ProjectConfig.Path, path)
 	if err != nil {
-		return filepath.Base(changelogPath)
+		return filepath.Base(path)
 	}
 	return relative
 }
@@ -564,7 +579,7 @@ func generateInitialChangelogPRDescription(changelogFile string) string {
 // commitInitialChangelog stages and commits the freshly created changelog file, signed the way
 // every other AutoBump commit is.
 func commitInitialChangelog(ctx *RepoContext, changelogPath string) error {
-	changelogFile := changelogRelativePath(ctx, changelogPath)
+	changelogFile := projectRelativePath(ctx, changelogPath)
 	if _, err := ctx.Worktree.Add(changelogFile); err != nil {
 		return fmt.Errorf("failed to stage changelog: %w", err)
 	}
