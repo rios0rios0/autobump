@@ -1919,17 +1919,10 @@ func getNextVersionString(
 		if err != nil {
 			return "", err
 		}
-		current, err := FindLatestForkVersion(lines, mode)
-		currentString := ""
-		switch {
-		case err == nil:
-			currentString = current.String()
-		case errors.Is(err, ErrNoForkVersionFound):
-			// No prior fork release yet; NextForkVersion seeds the initial value.
-		default:
-			return "", err
-		}
-		return NextForkVersion(currentString, mode)
+		// Computed by the release itself, so one with nothing to publish fails here, before
+		// its branch exists.
+		nextVersion, _, err := processForkChangelog(lines, mode)
+		return nextVersion, err
 	}
 
 	version, err := getNextVersion(globalConfig, projectConfig, changelogPath)

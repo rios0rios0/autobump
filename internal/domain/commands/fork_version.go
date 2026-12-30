@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -127,7 +128,8 @@ var ErrNoForkVersionFound = errors.New("no fork version found in the changelog")
 // next fork version. The function does NOT bump major/minor/patch based on
 // Added/Changed/Fixed -- forks bump only the trailing fork digit.
 //
-// Returns the new version string and the rewritten file content.
+// Returns the new version string and the rewritten file content, or
+// entities.ErrNoChangesFoundInUnreleased when the section holds no entry.
 func processForkChangelog(lines []string, mode string) (string, []string, error) {
 	if !IsForkVersioning(mode) {
 		return "", nil, fmt.Errorf("%w: %q is not a fork mode", ErrInvalidForkVersion, mode)
@@ -149,7 +151,10 @@ func processForkChangelog(lines []string, mode string) (string, []string, error)
 		return "", nil, err
 	}
 
-	newContent := rewriteUnreleasedAsForkRelease(lines, nextVersion)
+	newContent, err := rewriteUnreleasedAsForkRelease(lines, nextVersion)
+	if err != nil {
+		return "", nil, err
+	}
 	return nextVersion, newContent, nil
 }
 
@@ -157,16 +162,23 @@ func processForkChangelog(lines []string, mode string) (string, []string, error)
 // under a freshly minted "## [<version>] - <date>" header and reinstates an
 // empty [Unreleased] section above it. Lines outside the unreleased section
 // are preserved verbatim.
-func rewriteUnreleasedAsForkRelease(lines []string, nextVersion string) []string {
+//
+// The block of links that ends the document is one of them: until a first release no
+// version header follows [Unreleased], so the links are what ends the section (see
+// entities.ChangelogFooterStart). A section without a single entry is refused, because
+// publishing it would announce a release with nothing in it.
+func rewriteUnreleasedAsForkRelease(lines []string, nextVersion string) ([]string, error) {
 	unreleasedHeaderIdx := -1
-	nextSectionIdx := len(lines)
+	nextSectionIdx := entities.ChangelogFooterStart(lines)
 
-	for i, line := range lines {
+	for i, line := range lines[:nextSectionIdx] {
 		header, isHeader := entities.MatchChangelogVersionHeader(line)
 		if !isHeader {
 			continue
 		}
 		if header == entities.UnreleasedHeaderName {
+			// The last one counts: a merge can leave an empty header above the one that
+			// holds the entries.
 			unreleasedHeaderIdx = i
 			continue
 		}
@@ -177,12 +189,12 @@ func rewriteUnreleasedAsForkRelease(lines []string, nextVersion string) []string
 	}
 
 	if unreleasedHeaderIdx == -1 {
-		return lines
+		return nil, entities.ErrNoChangesFoundInUnreleased
 	}
 
 	body := trimBlankEdges(lines[unreleasedHeaderIdx+1 : nextSectionIdx])
-	if len(body) == 0 {
-		return lines
+	if !slices.ContainsFunc(body, isForkEntry) {
+		return nil, entities.ErrNoChangesFoundInUnreleased
 	}
 
 	releasedHeader := fmt.Sprintf("## [%s] - %s", nextVersion, time.Now().Format("2006-01-02"))
@@ -198,7 +210,15 @@ func rewriteUnreleasedAsForkRelease(lines []string, nextVersion string) []string
 		rebuilt = append(rebuilt, "")
 		rebuilt = append(rebuilt, lines[nextSectionIdx:]...)
 	}
-	return rebuilt
+	return rebuilt, nil
+}
+
+// isForkEntry reports whether a line is an entry: a dash with text after it. A "---" rule and
+// the "-->" that closes a comment open with a dash too, and entities.IsChangelogUnreleasedEmpty,
+// which decides whether a project needs a release at all, counts both as entries.
+func isForkEntry(line string) bool {
+	text, isBullet := strings.CutPrefix(strings.TrimSpace(line), "-")
+	return isBullet && strings.Trim(text, "-> \t") != ""
 }
 
 // trimBlankEdges drops leading/trailing empty lines from a slice without

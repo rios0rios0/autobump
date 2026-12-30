@@ -223,7 +223,7 @@ fallback. `collectSSHAuthMethods` builds its methods from gitforge's `NewSSHAgen
 `KnownHostsCallback`, because the transport reads the host key types it pins from the same
 files. Change that behaviour in gitforge, not here.
 
-Versioning modes: `semver` (default), `fork-dot`, `fork-dash`. Fork modes increment only the trailing fork digit (e.g. `3.3.0.16` → `3.3.0.17`) and skip the refresh and every version file except the `version_files` the repository's own `.autobump.yaml` declares, which get the full fork version (`ProjectConfig.DeclaredVersionFiles`, `configuredVersionFiles`). `getVersionFiles` applies that rule for every caller, so the version files a release rewrites, stages and names in its pull request are the same. See `internal/domain/commands/fork_version.go`.
+Versioning modes: `semver` (default), `fork-dot`, `fork-dash`. Fork modes increment only the trailing fork digit (e.g. `3.3.0.16` → `3.3.0.17`) and skip the refresh and every version file except the `version_files` the repository's own `.autobump.yaml` declares, which get the full fork version (`ProjectConfig.DeclaredVersionFiles`, `configuredVersionFiles`). `getVersionFiles` applies that rule for every caller, so the version files a release rewrites, stages and names in its pull request are the same. A fork release needs an entry (`isForkEntry`): without one `processForkChangelog` returns `ErrNoChangesFoundInUnreleased`, and `getNextVersionString` computes the version through it, so the run fails before the bump branch exists. See `internal/domain/commands/fork_version.go`.
 
 A repository's own `.autobump.yaml` may set `refresh`, `changelog_path`, `versioning`,
 `detect_chlog`, `cleanup_stale_branches`, `exclude_forks`, `exclude_archived`, `languages`,
@@ -282,7 +282,8 @@ a skipped repository is left untouched. Every mode goes through `ProcessRepo`.
   (`sortReleaseEntries`). A version header or section heading closes an entry at any
   indentation, any other `#` only at column 0. The block of links that ends the file belongs
   to no section (`ChangelogFooterStart`, after a blank line): `releaseChangelog` holds it back
-  from gitforge, whose first release (`ProcessNew`) would publish each link as an entry.
+  from gitforge, whose first release (`ProcessNew`) would publish each link as an entry, and
+  `rewriteUnreleasedAsForkRelease` ends the section at it.
   **Never hand-wrap a `CHANGELOG.md` entry or a chlog fragment body, nor nest a list or a
   code block under one**; write each as one line.
 - **Go module major versions** (`go_module_path.go`): for repositories with a `vX.Y.Z` tag

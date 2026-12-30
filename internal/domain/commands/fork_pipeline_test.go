@@ -134,6 +134,30 @@ func TestGetNextVersionString(t *testing.T) {
 	}
 }
 
+func TestGetNextVersionStringWithoutEntries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("should fail in a fork mode when no entry is pending", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		changelogPath := writeChangelog(t, t.TempDir(), []string{
+			"## [Unreleased]", "", "---", "", "## [3.3.0.16] - 2026-04-20",
+		})
+		globalConfig := entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig()
+		projectConfig := entitybuilders.NewProjectConfigBuilder().
+			WithVersioning(entities.VersioningForkDot).
+			BuildProjectConfig()
+
+		// when
+		next, err := commands.GetNextVersionString(globalConfig, projectConfig, changelogPath)
+
+		// then -- a version nothing will be released under names no branch
+		require.ErrorIs(t, err, entities.ErrNoChangesFoundInUnreleased)
+		assert.Empty(t, next)
+	})
+}
+
 func TestUpdateChangelogFileString(t *testing.T) {
 	t.Parallel()
 

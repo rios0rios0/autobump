@@ -856,7 +856,7 @@ In fork modes, AutoBump:
 - **Skips** the built-in, published and operator version-file rewrites: their patterns target the field that holds the upstream `X.Y.Z` (`"version"` in `package.json`, for one), which must stay as it is
 - Rewrites only the `version_files` the repository's **own** `.autobump.yaml` declares, writing the full fork version (`3.3.0.17`, `1.21.0-10`) into them; a fork that declares none gets no version file rewritten
 - Skips the [refresh](#refresh)
-- Still moves `[Unreleased]` content into a freshly dated `## [<next>] - YYYY-MM-DD` section
+- Still moves `[Unreleased]` content into a freshly dated `## [<next>] - YYYY-MM-DD` section; an empty one is skipped, and one that holds only a `---` separator or an HTML comment fails the run, since it has no entry to release
 
 Example fork repository:
 
