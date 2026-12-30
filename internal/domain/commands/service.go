@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,7 +40,6 @@ var (
 	ErrProjectLanguageNotRecognized = errors.New("project language not recognized")
 	ErrUnsupportedRemoteURL         = errors.New("unsupported remote URL")
 	ErrNoVersionFileFound           = errors.New("no version file found")
-	ErrLanguageNotFoundInConfig     = errors.New("language not found in config")
 )
 
 // loadProjectConfigOverrides folds the repository's own .autobump.yaml onto the resolved
@@ -176,6 +176,26 @@ func resolveConfigKey(globalConfig *entities.GlobalConfig, lang langEntities.Lan
 		}
 	}
 	return ""
+}
+
+// resolveLanguageName returns the configuration key for a language as an operator writes it, in
+// `--language` or a project's `language`: "java" for "Java", "go" for "golang", "typescript" for
+// "javascript". A language the configuration does not know keeps the name it was given.
+func resolveLanguageName(globalConfig *entities.GlobalConfig, name string) string {
+	if _, ok := globalConfig.LanguagesConfig[name]; ok {
+		return name
+	}
+
+	lowerName := strings.ToLower(name)
+	if key := resolveConfigKey(globalConfig, langEntities.Language(lowerName)); key != "" {
+		return key
+	}
+	for lang, aliases := range langforgeAliases {
+		if key := resolveConfigKey(globalConfig, lang); key != "" && slices.Contains(aliases, lowerName) {
+			return key
+		}
+	}
+	return name
 }
 
 // DetectProjectLanguage detects the language of a project by looking at the files in the project.
@@ -631,6 +651,8 @@ func shouldBumpProject(ctx *RepoContext, changelogPath string) (bool, error) {
 	return true, nil
 }
 
+// ensureProjectLanguage detects the project's language when nobody named it, and otherwise
+// settles the name an operator wrote on the configuration key that stands for it.
 func ensureProjectLanguage(ctx *RepoContext) {
 	if ctx.ProjectConfig.Language == "" {
 		projectLanguage, err := DetectProjectLanguage(ctx.GlobalConfig, ctx.ProjectConfig.Path)
@@ -641,6 +663,7 @@ func ensureProjectLanguage(ctx *RepoContext) {
 		}
 		ctx.ProjectConfig.Language = projectLanguage
 	}
+	ctx.ProjectConfig.Language = resolveLanguageName(ctx.GlobalConfig, ctx.ProjectConfig.Language)
 }
 
 func setupRepo(ctx *RepoContext) error {
@@ -1947,13 +1970,19 @@ func updateVersion(globalConfig *entities.GlobalConfig, projectConfig *entities.
 		return nil
 	}
 
+	// If language config not found, just warn and continue with changelog only. A mistyped name
+	// ends up here too, so the warning lists the ones that would have worked.
+	if _, known := globalConfig.LanguagesConfig[projectConfig.Language]; !known {
+		logger.Warnf(
+			"Language '%s' not found in config (it has %s), skipping version file updates",
+			projectConfig.Language,
+			strings.Join(slices.Sorted(maps.Keys(globalConfig.LanguagesConfig)), ", "),
+		)
+		return nil
+	}
+
 	versionFiles, err := getVersionFiles(globalConfig, projectConfig)
 	if err != nil {
-		// If language config not found, just warn and continue with changelog only
-		if errors.Is(err, ErrLanguageNotFoundInConfig) {
-			logger.Warnf("Language '%s' not found in config, skipping version file updates", projectConfig.Language)
-			return nil
-		}
 		return err
 	}
 
@@ -2025,23 +2054,19 @@ func processVersionFile(versionFile entities.VersionFile, newVersion string) (bo
 	return true, nil
 }
 
-// configuredVersionFiles returns the version_files entries that apply to the project's language.
+// configuredVersionFiles returns the version_files entries that apply to the project's language:
+// none when the configuration does not know it, which updateVersion warns about.
 //
 // In a fork versioning mode those are only the ones the repository's own .autobump.yaml
 // declares. The built-in, published and operator ones target the field that holds the upstream
 // "X.Y.Z" (package.json's "version", for one), which must not become "X.Y.Z.N".
 func configuredVersionFiles(
 	globalConfig *entities.GlobalConfig, projectConfig *entities.ProjectConfig,
-) ([]entities.VersionFile, error) {
+) []entities.VersionFile {
 	if IsForkVersioning(entities.ResolveVersioning(globalConfig, projectConfig)) {
-		return projectConfig.DeclaredVersionFiles(projectConfig.Language), nil
+		return projectConfig.DeclaredVersionFiles(projectConfig.Language)
 	}
-
-	languageConfig, exists := globalConfig.LanguagesConfig[projectConfig.Language]
-	if !exists {
-		return nil, fmt.Errorf("%w: %s", ErrLanguageNotFoundInConfig, projectConfig.Language)
-	}
-	return languageConfig.VersionFiles, nil
+	return globalConfig.LanguagesConfig[projectConfig.Language].VersionFiles
 }
 
 // getVersionFiles returns the files in a project that contains the software's version number.
@@ -2083,20 +2108,15 @@ func getVersionFiles(
 		)
 	}
 
-	configured, err := configuredVersionFiles(globalConfig, projectConfig)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, versionFile := range configured {
-		matches, globErr := filepath.Glob(
+	for _, versionFile := range configuredVersionFiles(globalConfig, projectConfig) {
+		matches, err := filepath.Glob(
 			filepath.Join(
 				projectConfig.Path,
 				strings.ReplaceAll(versionFile.Path, "{project_name}", projectName),
 			),
 		)
-		if globErr != nil {
-			return nil, fmt.Errorf("failed to get version files: %w", globErr)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get version files: %w", err)
 		}
 		for _, match := range matches {
 			hasMatch, matchErr := versionFileHasPatternMatch(match, versionFile.Patterns)

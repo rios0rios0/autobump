@@ -509,3 +509,65 @@ func TestEnsureProjectLanguage(t *testing.T) {
 		assert.Empty(t, ctx.ProjectConfig.Language)
 	})
 }
+
+func TestEnsureProjectLanguageNamedByOperator(t *testing.T) {
+	t.Parallel()
+
+	// What `--language` or a project's `language` says, against the keys AutoBump ships with.
+	// The README promises each of these names.
+	testCases := []struct {
+		name     string
+		written  string
+		expected string
+	}{
+		{name: "should use java when the language is named Java", written: "Java", expected: "java"},
+		{name: "should use go when the language is named golang", written: "golang", expected: "go"},
+		{name: "should use cs when the language is named csharp", written: "csharp", expected: "cs"},
+		{name: "should use dart when the language is named flutter", written: "flutter", expected: "dart"},
+		{name: "should use typescript when the language is named node", written: "node", expected: "typescript"},
+		{
+			name:     "should use typescript when the language is named JavaScript",
+			written:  "JavaScript",
+			expected: "typescript",
+		},
+		{name: "should keep the name when no key stands for the language", written: "Ruby", expected: "Ruby"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given
+			ctx := &commands.RepoContext{
+				GlobalConfig: builtInDefaults(t),
+				ProjectConfig: entitybuilders.NewProjectConfigBuilder().
+					WithLanguage(testCase.written).
+					BuildProjectConfig(),
+			}
+
+			// when
+			commands.EnsureProjectLanguage(ctx)
+
+			// then
+			assert.Equal(t, testCase.expected, ctx.ProjectConfig.Language)
+		})
+	}
+
+	t.Run("should prefer the operator's own key when the name also stands for a built-in one", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		globalConfig := builtInDefaults(t)
+		globalConfig.LanguagesConfig["golang"] = globalConfig.LanguagesConfig["go"]
+		ctx := &commands.RepoContext{
+			GlobalConfig:  globalConfig,
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().WithLanguage("golang").BuildProjectConfig(),
+		}
+
+		// when
+		commands.EnsureProjectLanguage(ctx)
+
+		// then
+		assert.Equal(t, "golang", ctx.ProjectConfig.Language)
+	})
+}
