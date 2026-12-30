@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed a fork release (`fork-dot`, `fork-dash`) being published with nothing in it when `[Unreleased]` holds no entry but a `---` separator or an HTML comment: the run now fails with `no changes found in the unreleased section` before it creates the bump branch, as `semver` mode does'
+time: '2026-12-30T22:35:04.627317528Z'

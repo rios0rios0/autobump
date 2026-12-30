@@ -156,6 +156,27 @@ func TestProcessRepoIntegration(t *testing.T) {
 	})
 
 	//nolint:paralleltest // test mutates global state or uses t.Setenv
+	t.Run("should leave a fork untouched when its unreleased section holds only a separator", func(t *testing.T) {
+		// given -- the rule opens with a dash, so the check for pending entries takes it for one
+		changelog := "# Changelog\n\n## [Unreleased]\n\n---\n\n" +
+			"## [3.3.0.16] - 2026-04-20\n\n### Fixed\n\n- raised job timeout\n"
+		fixture := newBumpFixture(t, changelog, map[string]string{
+			".autobump.yaml": "versioning: 'fork-dot'\n",
+		})
+		headBefore := fixture.headRef(t)
+		branchesBefore := fixture.branchNames(t)
+
+		// when
+		err := commands.ProcessRepo(fixture.globalConfig, fixture.projectConfig)
+
+		// then
+		require.ErrorIs(t, err, entities.ErrNoChangesFoundInUnreleased)
+		assert.Equal(t, changelog, fixture.readChangelog(t), "no release may be written")
+		assert.Equal(t, headBefore, fixture.headRef(t), "the checkout must stay on the branch it was on")
+		assert.Equal(t, branchesBefore, fixture.branchNames(t), "no bump branch may be created")
+	})
+
+	//nolint:paralleltest // test mutates global state or uses t.Setenv
 	t.Run("should not create a missing changelog when its own .autobump.yaml requests a skip", func(t *testing.T) {
 		// given -- without the skip, a missing changelog is created, committed and pushed to
 		// the default branch before anything else is decided

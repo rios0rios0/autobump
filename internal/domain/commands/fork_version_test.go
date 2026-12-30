@@ -3,6 +3,7 @@ package commands_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -359,18 +360,59 @@ func TestProcessForkChangelog(t *testing.T) {
 		assert.Contains(t, joined, "## ["+nextVersion+"] - ")
 	})
 
-	t.Run("should keep changelog unchanged when unreleased section is empty", func(t *testing.T) {
+	t.Run("should leave the links that end the changelog as they are in a first release", func(t *testing.T) {
 		t.Parallel()
 
-		// given
+		// given -- no version header follows [Unreleased] yet, so only the links end the section,
+		// and the blank line after them is theirs, not the release's to trim
+		lines := []string{
+			"# Changelog",
+			"",
+			"## [Unreleased]",
+			"",
+			"### Added",
+			"",
+			"- added first feature",
+			"",
+			"[Unreleased]: https://example.com/compare/HEAD...HEAD",
+			"",
+		}
+
+		// when
+		nextVersion, newContent, err := commands.ProcessForkChangelog(lines, entities.VersioningForkDot)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"# Changelog",
+			"",
+			"## [Unreleased]",
+			"",
+			"## [" + nextVersion + "] - " + time.Now().Format("2006-01-02"),
+			"",
+			"### Added",
+			"",
+			"- added first feature",
+			"",
+			"[Unreleased]: https://example.com/compare/HEAD...HEAD",
+			"",
+		}, newContent)
+	})
+
+	t.Run("should release the entries under the last of two [Unreleased] headers", func(t *testing.T) {
+		t.Parallel()
+
+		// given -- what a merge that kept both sides leaves behind
 		lines := []string{
 			"## [Unreleased]",
 			"",
-			"## [3.3.0.16] - 2026-04-20",
+			"## [Unreleased]",
 			"",
 			"### Fixed",
 			"",
-			"- raised job timeout",
+			"- fixed sidebar selected item background",
+			"",
+			"## [3.3.0.16] - 2026-04-20",
 		}
 
 		// when
@@ -379,9 +421,11 @@ func TestProcessForkChangelog(t *testing.T) {
 		// then
 		require.NoError(t, err)
 		assert.Equal(t, "3.3.0.17", nextVersion)
-		// Body of unreleased was empty so the file content should not gain a new release header.
 		joined := strings.Join(newContent, "\n")
-		assert.NotContains(t, joined, "## [3.3.0.17]")
+		releaseIdx := strings.Index(joined, "## [3.3.0.17] - ")
+		entryIdx := strings.Index(joined, "- fixed sidebar selected item background")
+		require.NotEqual(t, -1, releaseIdx)
+		assert.Less(t, releaseIdx, entryIdx, "the entry must be under the new release")
 	})
 
 	t.Run("should fail when mode is not a fork mode", func(t *testing.T) {
@@ -393,4 +437,100 @@ func TestProcessForkChangelog(t *testing.T) {
 		// then
 		require.Error(t, err)
 	})
+}
+
+// TestProcessForkChangelogWithoutEntries covers changelogs with nothing to release. A rule and
+// the line that closes a comment open with a dash, as an entry does.
+func TestProcessForkChangelogWithoutEntries(t *testing.T) {
+	t.Parallel()
+
+	const links = "[Unreleased]: https://example.com/compare/HEAD...HEAD"
+	testCases := []struct {
+		name  string
+		lines []string
+	}{
+		{
+			name:  "should fail when unreleased section is empty before a first release",
+			lines: []string{"# Changelog", "", "## [Unreleased]"},
+		},
+		{
+			name:  "should fail when only the links that end the changelog follow the unreleased header",
+			lines: []string{"# Changelog", "", "## [Unreleased]", "", links},
+		},
+		{
+			name:  "should fail when unreleased section is empty above an earlier release",
+			lines: []string{"## [Unreleased]", "", "## [3.3.0.16] - 2026-04-20", "", "- raised job timeout"},
+		},
+		{
+			name: "should fail when unreleased section holds only headings",
+			lines: []string{
+				"## [Unreleased]", "", "### Added", "", "### Fixed", "", "## [3.3.0.16] - 2026-04-20",
+			},
+		},
+		{
+			name:  "should fail when unreleased section holds only a rule",
+			lines: []string{"## [Unreleased]", "", "---", "", "## [3.3.0.16] - 2026-04-20"},
+		},
+		{
+			name:  "should fail when unreleased section holds only a rule written with spaces",
+			lines: []string{"## [Unreleased]", "", "- - -", "", "## [3.3.0.16] - 2026-04-20"},
+		},
+		{
+			name: "should fail when unreleased section holds only a comment",
+			lines: []string{
+				"## [Unreleased]", "", "<!--", "add your entries here", "-->", "", "## [3.3.0.16] - 2026-04-20",
+			},
+		},
+		{
+			name:  "should fail when there is no unreleased header",
+			lines: []string{"# Changelog", "", "## [3.3.0.16] - 2026-04-20", "", "- raised job timeout"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given / when
+			nextVersion, newContent, err := commands.ProcessForkChangelog(testCase.lines, entities.VersioningForkDot)
+
+			// then
+			require.ErrorIs(t, err, entities.ErrNoChangesFoundInUnreleased)
+			assert.Empty(t, nextVersion)
+			assert.Empty(t, newContent)
+		})
+	}
+}
+
+// TestProcessForkChangelogEntryForms covers the ways an entry can be written that a fork
+// releases, so refusing a section without entries never refuses one of them.
+func TestProcessForkChangelogEntryForms(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		entry string
+	}{
+		{name: "should release an entry that no section heading introduces", entry: "- raised job timeout"},
+		{name: "should release an indented entry", entry: "  - raised job timeout"},
+		{name: "should release an entry without a space after its dash", entry: "-raised job timeout"},
+		{name: "should release an entry that opens with a flag", entry: "- --timeout accepts minutes"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			// given
+			lines := []string{"## [Unreleased]", "", testCase.entry, "", "## [1.21.0-9] - 2026-01-12"}
+
+			// when
+			nextVersion, newContent, err := commands.ProcessForkChangelog(lines, entities.VersioningForkDash)
+
+			// then
+			require.NoError(t, err)
+			assert.Equal(t, "1.21.0-10", nextVersion)
+			assert.Contains(t, newContent, testCase.entry)
+		})
+	}
 }
