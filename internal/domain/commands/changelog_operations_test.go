@@ -318,6 +318,62 @@ func TestGeneratePRDescription(t *testing.T) {
 		assert.Contains(t, result, "docs/CHANGES.md")
 		assert.NotContains(t, result, "CHANGELOG.md")
 	})
+
+	t.Run("should name the changelog the operator's changelog_path sets", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		ctx := &commands.RepoContext{
+			GlobalConfig: entitybuilders.NewGlobalConfigBuilder().
+				WithChangelogPath("docs/CHANGES.md").
+				BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().WithPath(t.TempDir()).BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "- Updated `docs/CHANGES.md` with the new version and date\n")
+	})
+
+	t.Run("should name the changelog the project's .chlog.yaml sets", func(t *testing.T) {
+		t.Parallel()
+
+		// given
+		dir := t.TempDir()
+		writeChlogConfig(t, dir, "changelogPath: 'docs/HISTORY.md'\n")
+		ctx := &commands.RepoContext{
+			GlobalConfig:  entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().WithPath(dir).BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "- Updated `docs/HISTORY.md` with the new version and date\n")
+	})
+
+	t.Run("should name the project after its folder when it has no name", func(t *testing.T) {
+		t.Parallel()
+
+		// given -- the bump branch already exists, so `autobump <path>` goes straight to its pull
+		// request, and nothing has named the project by then
+		ctx := &commands.RepoContext{
+			GlobalConfig: entitybuilders.NewGlobalConfigBuilder().BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().
+				WithPath(filepath.Join(t.TempDir(), "my-project")).
+				WithNewVersion("1.0.0").
+				BuildProjectConfig(),
+		}
+
+		// when
+		result := commands.GeneratePRDescription(ctx)
+
+		// then
+		assert.Contains(t, result, "This PR bumps the version to **1.0.0** for project **my-project**.\n")
+	})
 }
 
 func TestGeneratePRDescriptionVersionFiles(t *testing.T) {

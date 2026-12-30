@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the bump pull request calling the changelog `CHANGELOG.md` when the operator''s `changelog_path` or the project''s `.chlog.yaml` keeps it elsewhere: it now names the file the release wrote, such as `docs/CHANGES.md`'
+time: '2026-12-30T03:02:48.140757899Z'
