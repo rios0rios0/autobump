@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed `--language` and a project''s `language` accepting only the exact configuration key, so that even the README''s `language: "Java"` example failed: any case works now, and so do the common names `golang`, `csharp`, `javascript`, `node` and `flutter`'
-time: '2026-12-30T03:18:04.160909587Z'

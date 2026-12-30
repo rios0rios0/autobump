@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed the description of the bump pull request repeating the same line when several version files share a name, as every `package.json` of a workspace does: each file is now listed once, by its path from the repository root, such as `plugins/backend/package.json`'
-time: '2026-12-30T02:46:23.057215295Z'

@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed a release failing halfway when `--language` or a project''s `language` names a language the configuration does not have: AutoBump warned that it would skip the version files, then stopped before the commit and left the checkout on the bump branch; it now releases the changelog alone, and the warning lists the languages the configuration has'
-time: '2026-12-30T03:18:04.158693741Z'
