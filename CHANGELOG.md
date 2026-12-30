@@ -22,6 +22,22 @@ Exceptions are acceptable depending on the circumstances (critical bug fixes tha
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-30
+
+### Changed
+
+- changed the Go module `dario.cat/mergo` from `v1.0.2` to `v1.1.0`
+- changed the Go modules `github.com/rios0rios0/cliforge` from `v0.6.0` to `v0.7.0`, `github.com/rios0rios0/gitforge/v4` from `v4.10.0` to `v4.11.0`, `github.com/rios0rios0/langforge` from `v1.1.16` to `v1.2.0`, `github.com/rios0rios0/testkit` from `v0.3.11` to `v0.4.0` and `gitlab.com/gitlab-org/api/client-go/v3` from `v3.70.1` to `v3.75.0`
+
+### Fixed
+
+- fixed `--language` and a project's `language` accepting only the exact configuration key, so that even the README's `language: "Java"` example failed: any case works now, and so do the common names `golang`, `csharp`, `javascript`, `node` and `flutter`
+- fixed a release failing halfway when `--language` or a project's `language` names a language the configuration does not have: AutoBump warned that it would skip the version files, then stopped before the commit and left the checkout on the bump branch; it now releases the changelog alone, and the warning lists the languages the configuration has
+- fixed the bump pull request calling the changelog `CHANGELOG.md` when the operator's `changelog_path` or the project's `.chlog.yaml` keeps it elsewhere: it now names the file the release wrote, such as `docs/CHANGES.md`
+- fixed the bump pull request leaving the project name blank when `autobump .` found the bump branch already there without a pull request: it now uses the name of the folder
+- fixed the bump pull request of a fork (`fork-dot`, `fork-dash`) listing version files the release had not changed: it now lists only the `version_files` the fork's own `.autobump.yaml` declares, and an uncommitted edit to any other version file no longer ends up in the release commit
+- fixed the description of the bump pull request repeating the same line when several version files share a name, as every `package.json` of a workspace does: each file is now listed once, by its path from the repository root, such as `plugins/backend/package.json`
+
 ## [3.9.0] - 2026-12-23
 
 ### Added
