@@ -99,6 +99,11 @@ Three-stage fallback in `DetectProjectLanguage`:
 2. **Config special patterns** — Custom glob patterns from `autobump.yaml`
 3. **File extensions** — langforge classifier-based fallback
 
+A language the operator names (`--language`, or a project's `language`) skips detection:
+`ensureProjectLanguage` settles it on its configuration key, ignoring case and through
+`langforgeAliases`. A name no key stands for has no version files, so the release goes out with
+the changelog alone, after a warning from `updateVersion`.
+
 ## Testing Conventions
 
 - BDD structure with `// given`, `// when`, `// then` comment blocks

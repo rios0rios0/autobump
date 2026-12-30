@@ -457,6 +457,8 @@ autobump -l java .
 
 Available languages: `cs`, `dart`, `go`, `helm`, `java`, `python`, `terraform`, `typescript`
 
+Upper or lower case makes no difference, and other common names for these work too: `golang`, `csharp`, `javascript`, `node` and `flutter`. For any other language, unless your configuration defines it, AutoBump logs a warning and releases the changelog without updating a version file.
+
 You can also specify a custom configuration file path:
 
 ```bash

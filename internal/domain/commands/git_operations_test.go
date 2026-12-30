@@ -10,6 +10,7 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	logger "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/dig"
@@ -430,6 +431,46 @@ func TestUpdateChangelogAndVersionFiles(t *testing.T) {
 		pomContent, readErr := os.ReadFile(pomPath)
 		require.NoError(t, readErr)
 		assert.Contains(t, string(pomContent), "<version>1.1.0</version>")
+	})
+}
+
+// TestUpdateChangelogAndVersionFilesUnknownLanguage is deliberately not parallel: it records
+// what the standard logger, which every test shares, is told.
+//
+//nolint:paralleltest // test reads the shared standard logger
+func TestUpdateChangelogAndVersionFilesUnknownLanguage(t *testing.T) {
+	t.Run("should warn and release the changelog alone when no configuration knows the language", func(t *testing.T) {
+		// given
+		repoPath, repo := createTestRepo(t)
+		commitChangelog(t, repo, repoPath, "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- added feature\n\n"+
+			"## [1.0.0] - 2026-01-01\n\n### Added\n\n- added initial release\n")
+		wt, err := repo.Worktree()
+		require.NoError(t, err)
+		ctx := &commands.RepoContext{
+			Repo:     repo,
+			Worktree: wt,
+			GlobalConfig: entitybuilders.NewGlobalConfigBuilder().
+				WithLanguagesConfig(map[string]entities.LanguageConfig{"java": {}, "go": {}}).
+				BuildGlobalConfig(),
+			ProjectConfig: entitybuilders.NewProjectConfigBuilder().
+				WithPath(repoPath).
+				WithLanguage("ruby").
+				BuildProjectConfig(),
+		}
+		logs := recordLogs(t)
+
+		// when
+		err = commands.UpdateChangelogAndVersionFiles(ctx, filepath.Join(repoPath, "CHANGELOG.md"))
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, "1.1.0", ctx.ProjectConfig.NewVersion)
+		assert.Contains(t, logs.messagesAt(logger.WarnLevel),
+			"Language 'ruby' not found in config (it has go, java), skipping version file updates")
+
+		status, err := wt.Status()
+		require.NoError(t, err)
+		assert.Equal(t, "M  CHANGELOG.md\n", status.String())
 	})
 }
 

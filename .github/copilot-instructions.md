@@ -186,7 +186,7 @@ autobump/
 - `--config/-c` -- config file path (persistent, available on all commands)
 - `--verbose/-v` -- enable verbose output (persistent, available on all commands)
 - `--skip-cleanup` -- keep stale bump branches and their PRs for this run (persistent, available on all commands)
-- `--language/-l` -- override detected language (root command only)
+- `--language/-l` -- override detected language (root command only), in any case and by common aliases such as `golang`; an unknown language warns and releases the changelog alone
 
 ## Configuration
 
